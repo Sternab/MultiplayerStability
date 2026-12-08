@@ -1,30 +1,12 @@
-// Dash delivery fix -- dash-through abilities must not gate their effects on view-layer movement.
-//
-// AbilityCustomDirectMovement (Macabre Dance, and any other dash-through ability built on the component)
-// precomputes its target set deterministically from the grid pattern along the dash path
-// (GetAllTargetUnits), but DELIVERS per poll while the view-layer movement agent is moving
-// (Deliver :288 `while movementAgent.IsReallyMoving`), gating each target on the caster's live mid-dash
-// position (HandleNecessaryTargets :361-363). The view agent advances per rendered frame, so the sampled
-// positions differ across machines. A target detected on one peer can be missed permanently on another
-// because no catch-up pass covers mid-path targets. Capture 13 (2026-07-05, both v0.6.6) recorded this:
-// Macabre Dance applied EnemyEffect on a Necron on one machine and CoverEffect only on the other ->
-// permanent GlobalUuid count fork. Same hazard shape as ProjectileRngFix, for dashes.
-//
-// Fix: in multiplayer, mid-dash delivery is deferred while the synchronized
-// BaseUnitEntity.State.IsCharging flag is true. Deliver clears that flag only after writing the caster's
-// mechanics position to the dash endpoint (:313-318), so the following unconditional call handles every
-// precomputed target from the correct position and cannot be skipped by a local movement-agent state.
-// range-checked main actions (Charge's melee attack!) resolve from the correct position. v1 of this fix
-// delivered everything on the FIRST poll instead and broke Charge: the attack ran while the caster was
-// still at the dash start, out of melee reach. Handling order is sorted by entity UniqueId (ordinal):
-// identical on all clients (same entities carry same ids -- the invariant lockstep maintains), unlike the
-// `targets` array order, which comes from a HashSet<CustomGridNodeBase> enumeration (reference-hashed =
-// memory order = client-local). Residues accepted: effects land at dash END rather than mid-pass (visual
-// timing only), and the delivery tick can still skew by the dash duration (count-equal streams re-align,
-// but tick-skewed side effects are not guaranteed harmless: threshold-crossing accumulators like the
-// Tactician momentum remainder can latch a skew permanently). This is therefore a scoped mitigation for
-// candidate delivery and charge completion, not proof that every dash side effect is tick-identical.
-// Solo/unresolved/mixed sessions use vanilla.
+// Dash-through delivery mitigation retained for Rogue Trader 1.7.
+// MoveAlongPath still polls the local movement agent and filters targets by live distance.
+// Defer delivery while the synchronized IsCharging flag is set, then handle the precomputed
+// targets in UniqueId order after the caster's mechanics position reaches the endpoint.
+// Delivering at the first poll previously broke Charge's final melee attack by resolving it
+// from the starting position. The endpoint ordering is intentionally preserved here.
+// 1.7 adds an isMoving argument and changes target enumeration; bind the exact new signature.
+// The local completion tick can still differ. This stabilizes the delivered target set and
+// position, not every tick-sensitive downstream effect. Exact parity required; solo is vanilla.
 using System;
 using System.Collections.Generic;
 using System.Reflection;
@@ -37,7 +19,9 @@ using Kingmaker.UnitLogic.Abilities.Components;
 
 namespace MultiplayerStability
 {
-    [HarmonyPatch(typeof(AbilityCustomDirectMovement), "HandleNecessaryTargets")]
+    [HarmonyPatch(typeof(AbilityCustomDirectMovement), "HandleNecessaryTargets",
+        typeof(AbilityExecutionContext), typeof(MechanicEntity[]), typeof(HashSet<MechanicEntity>),
+        typeof(float), typeof(bool))]
     internal static class AbilityCustomDirectMovement_HandleNecessaryTargets_Deterministic_Patch
     {
         private delegate void HandleTargetDelegate(
@@ -82,7 +66,7 @@ namespace MultiplayerStability
             {
                 if (!MultiplayerCompatibility.SimulationFixesEnabled)
                     return true;
-                // The final call is after Deliver writes the endpoint and clears this hashed flag.
+                // The final call is after MoveAlongPath writes the endpoint and clears this hashed flag.
                 // This identifies the endpoint phase; it does not make the locally-driven completion tick equal.
                 var casterUnit = context.Caster as BaseUnitEntity;
                 if (casterUnit == null)
@@ -117,7 +101,7 @@ namespace MultiplayerStability
                 {
                     MultiplayerStabilityMain.LogNoThrow(
                         "[DashFix] Active; " + pending.Count
-                        + " deferred target(s) handled after synchronized charge completion.");
+                        + " deferred target(s) handled at the charge endpoint.");
                     s_loggedActive = true;
                 }
                 return false;

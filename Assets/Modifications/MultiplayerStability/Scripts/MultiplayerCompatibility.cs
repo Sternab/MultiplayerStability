@@ -790,7 +790,7 @@ namespace MultiplayerStability
     [HarmonyPatch(typeof(SaveNetManager), nameof(SaveNetManager.UploadSave))]
     internal static class SaveNetManager_UploadSave_Compatibility_Patch
     {
-        // Run before TransferBooster so the selected transport policy belongs to this epoch.
+        // Establish the simulation/barrier policy before native UploadSave sends LoadSave.
         [HarmonyPriority(Priority.First)]
         private static bool Prefix(
             SaveNetManager __instance,

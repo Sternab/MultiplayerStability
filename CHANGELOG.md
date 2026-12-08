@@ -3,6 +3,27 @@
 This file records public milestones. Point releases that only corrected builds, diagnostics, or
 documentation are grouped with the behavior they support.
 
+## 1.1.0 (2026-12-08)
+
+- Ports the remaining fixes to the public Rogue Trader 1.7.0.2260 build for Processional of the Damned.
+  Use 1.0.0 for the older 1.6.1.514 game build; update all co-op players together.
+- Removes patches now covered natively, including the custom save-transfer stack. The game now owns
+  Steam transfer, fallback, integrity checks, and acknowledgement pumping.
+- Retires preview/RNG/order/projectile workarounds, native lifecycle fixes, and the old dialogue,
+  augmentation-bark, achievement-reward, and Proving Ground containments.
+- Moves charge-cache suppression to TurnBasedPathfindingService. Exact cache hits and charge's final
+  attack path are preserved.
+- Splits the movement fog patch across TickMovement and CurrentMaxSpeed. Updates the ambient sleep
+  predicate to the new deterministic frustum and combat exception.
+- Keeps the AI fog time-scale fix, but removes the now-native pause-bind slow-motion patch.
+- Trap rotation is diagnostic-only; the experience display retains its disposed-unit guard.
+- Adds a reviewed-engine guard and metadata compatibility test. The port compiles against current
+  game assemblies without replacing the shared editor references.
+- Tactician diagnostics now describe the natively saved/hashed remainder correctly.
+- Verified the public build's Steam identity and assembly changes. Compilation, repeat-build hashes,
+  42 patch classes, 48 target bindings, eight transpiler patterns, and real in-game startup passed.
+  Paired multiplayer testing of this port is still pending; startup success is not a desync-free guarantee.
+
 ## 1.0.0
 
 - First stable release, following extended community testing and a tester-reported full campaign

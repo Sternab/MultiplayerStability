@@ -1,7 +1,7 @@
 // Deterministic awake census for multiplayer.
 //
-// SleepingUnitsController uses camera frustum and fog state to decide which units are simulated
-// (SleepingUnitsController.cs:88-104). Those inputs can differ between peers. The resulting awake set
+// Rogue Trader 1.7 adds a separate authored-bounds frustum, but sleeping still also reads local fog,
+// corpse visibility, and fade-driven awake timers. Those inputs can differ between peers. The awake set
 // affects death resolution, target counts, turn triggers, attacks of opportunity, and combat joins.
 //
 // In multiplayer, a replacing prefix computes one final verdict per unit:
@@ -64,7 +64,7 @@ namespace MultiplayerStability
                 // Census policy: full deterministic verdict while the party fights (synced flag, bounded
                 // counts) AND -- since the Channel-B audit -- for any unit that COULD join combat, even in
                 // peaceful play (combat starts are decided on the previous tick's census, so combat-capable
-                // units' sleep must be deterministic BEFORE the fight exists). Ambient units that can never
+                // units' sleep must be deterministic BEFORE the fight exists). Ambient units that cannot currently
                 // join combat keep the vanilla camera verdict, preserving the voidship-bridge perf carve-out.
                 // Overrides: dying units are held awake so sleep does not gate death resolution;
                 // cutscene-held-near-party units and starships do not sleep; corpse reveal state is
@@ -76,7 +76,7 @@ namespace MultiplayerStability
                 s_awake.Clear();
                 s_pendingUnits.Clear();
                 s_pendingSleep.Clear();
-                foreach (var unit in Game.Instance.State.AllUnits)   // entity-pool order: same on all clients
+                foreach (var unit in Game.Instance.State.AllUnits)
                 {
                     bool dying = unit.HitPointsLeft <= 0 && !unit.LifeState.IsFinallyDead;
                     // Capture 10 confirmed a second invariant: a unit
@@ -124,16 +124,9 @@ namespace MultiplayerStability
                 for (int i = 0; i < s_pendingUnits.Count; i++)
                 {
                     var unit = s_pendingUnits[i];
-                    // Channel-B audit rank 6 (corrected v0.8.15): vanilla writes, for every finally-dead
-                    // unit each tick, IsDeathRevealed = IsInCameraFrustum && IsVisibleForPlayer -- BOTH
-                    // terms are client-local, and IsDeathRevealed is HASHED. The v0.8.1 fix substituted
-                    // IsInCameraFrustum alone, believing it deterministic (union of synced cameras) -- but
-                    // the frustum test culls against View.RenderersBounds (EntitiesInCameraFrustumController
-                    // :92), which is LOCAL renderer state (pose/LOD/view presence), so camera-edge corpses
-                    // could still diverge the hash. The synchronized policy is:
-                    // a corpse's death IS synced, so reveal it, period. The flag exists to keep a seen
-                    // corpse's view active; always-revealed just means off-screen corpse views stay active
-                    // too (fog still culls them visually) -- identical on every machine by construction.
+                    // 1.7 combines its new deterministic frustum with IsVisibleForPlayer here.
+                    // The visibility term is still local. Preserve the shared always-revealed policy;
+                    // corpse-heavy maps remain a performance test because views can stay active longer.
                     if (unit.LifeState.IsFinallyDead)
                         unit.LifeState.IsDeathRevealed = true;
                     bool sleep = s_pendingSleep[i];
@@ -189,27 +182,27 @@ namespace MultiplayerStability
             }
         }
 
-        // PURE replica of vanilla SleepingUnitsController.ShouldBeSleeping (decompile :88-104) for the
+        // Pure verdict replica of 1.7.0.2260 SleepingUnitsController.ShouldBeSleeping for the
         // ambient branch, since the prefix REPLACES vanilla's pass. Vanilla mutates AwakeTimer inside this
         // method; here the verdict only READS it (same pre-decrement semantics as vanilla's >= 0 check) and
         // the aging is STAGED into the apply pass because (a) the deterministic branch bypassed the
         // decrement entirely, so a Wake()'d combat-capable unit kept a positive timer forever; (b) a
         // compute-phase mutation broke the "untouched vanilla on exception" claim and risked a double
         // decrement when vanilla reran after a failure). Deliberately client-local (camera/fog) exactly
-        // like vanilla: this branch only serves units that can never join combat, the accepted ambient class.
+        // like vanilla: this branch only serves units that currently cannot join combat.
         private static bool VanillaShouldSleep(AbstractUnitEntity unit)
         {
 #pragma warning disable 612
             if (!unit.IsInGame || unit.Blueprint.IsFake || (unit.Suppressed && !unit.IsInCombat))
 #pragma warning restore 612
                 return true;
-            if (!unit.Sleepless && unit.FreezeOutsideCamera
-                && CutsceneControlledUnit.IsFreezingAllowed(unit) && !unit.IsInCameraFrustum)
+            if (!unit.Sleepless && unit.FreezeOutsideCamera && !unit.IsInCombat
+                && CutsceneControlledUnit.IsFreezingAllowed(unit) && !unit.IsInCameraFrustumDeterministic)
                 return true;
             if (unit.AwakeTimer >= 0f)
                 return false;                    // read-only: aging happens in the apply pass
             return !unit.Sleepless && CutsceneControlledUnit.IsSleepingAllowed(unit)
-                && ((unit.IsExtra && !unit.IsDead && (unit.IsInFogOfWar || !unit.IsInCameraFrustum))
+                && ((unit.IsExtra && !unit.IsDead && (unit.IsInFogOfWar || !unit.IsInCameraFrustumDeterministic))
                     || (unit.IsInFogOfWar && !unit.IsInCombat && unit.Commands.Empty));
         }
 
@@ -273,7 +266,7 @@ namespace MultiplayerStability
         }
 
         // "Could this unit enter combat?" This uses the engine's current public join predicate so the
-        // deterministic census covers the same candidate set on game build 1.6.1.514. The predicate and
+        // deterministic census covers the same candidate set on game build 1.7.0.2260. The predicate and
         // its inputs must be re-audited after an engine update.
         private static bool IsCombatCapable(AbstractUnitEntity unit)
         {

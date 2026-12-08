@@ -1,9 +1,7 @@
 {
     "name": "MultiplayerStability",
     "rootNamespace": "",
-    "references": [
-        "com.rlabrecque.steamworks.net"
-    ],
+    "references": [],
     "includePlatforms": [],
     "excludePlatforms": [],
     "allowUnsafeCode": false,

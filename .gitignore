@@ -5,6 +5,8 @@
 !/DESIGN_NOTES.md
 !/CHANGELOG.md
 !/LICENSE
+!/tests
+!/Build.ps1
 !/Assets
 /Assets/*
 !/Assets/Modifications

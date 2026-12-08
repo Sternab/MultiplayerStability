@@ -1,7 +1,7 @@
 // Tactician momentum diagnostic. TacticalAdvantagePassive accumulates a fractional remainder in
-// Data.MomentumThisCombat and awards a hashed buff each time the value crosses 100. Rogue Trader's
-// Data.GetHash128 omits the remainder, so different remainders are invisible until only one peer crosses
-// the threshold. This diagnostic records the existing value without calling RequestSavableData: observing
+// Data.MomentumThisCombat and awards a hashed buff each time the value crosses 100. Rogue Trader 1.7
+// now saves and hashes that remainder. The diagnostic remains useful for unequal event counts and
+// threshold crossings. It records the existing value without calling RequestSavableData: observing
 // the component must not create or alter simulation state.
 //
 // Dark Heresy marks TacticalAdvantagePassive obsolete and removes its momentum rulebook handler. That is

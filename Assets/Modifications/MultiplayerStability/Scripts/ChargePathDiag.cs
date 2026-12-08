@@ -2,13 +2,13 @@
 // with the caster and target on the same tile. ChargeBuff appeared 12-13 ticks before both first
 // mismatches.
 //
-// PathfindingService.FindPathChargeTB_Blocking (:727) tries
+// In Rogue Trader 1.7, TurnBasedPathfindingService.FindPathChargeTB_Blocking still tries
 // FindFullCachedPath, then FindPartialCachedPath, then ComputeAndCachePath. The partial lookup matches on
 // caster, origin, and ignoreBlockers, but not destination or target identity. It then finds the destination
 // as a node index inside a cached path and cuts there. Local aiming previews feed the same cache, so a path
 // created under different target occupancy can end at the target's occupied node on one peer. Charge
-// delivery then writes context.Caster.Position = lastNode.Vector3Position
-// (AbilityCustomDirectMovement :313). Dark Heresy's newer implementation removed the partial lookup and
+// delivery's MoveAlongPath then writes context.Caster.Position = lastNode.Vector3Position.
+// The reviewed Dark Heresy implementation removed the partial lookup and
 // requires target identity on full-cache hits
 // (DH PathfindingService :713).
 //
@@ -51,7 +51,7 @@ namespace MultiplayerStability
             s_lastSource = source;
         }
 
-        [HarmonyPatch(typeof(PathfindingService), "FindFullCachedPath",
+        [HarmonyPatch(typeof(TurnBasedPathfindingService), "FindFullCachedPath",
             typeof(UnitMovementAgentBase), typeof(Vector3), typeof(Vector3), typeof(bool), typeof(MechanicEntity))]
         internal static class Full_Patch
         {
@@ -66,7 +66,7 @@ namespace MultiplayerStability
         // Exact target-checked hits remain enabled and vanilla recomputes when no exact match exists.
         // Solo is unchanged. The diagnostic postfix remains enabled:
         // a "partial-cache" source line in MP would mean the fix is not holding.
-        [HarmonyPatch(typeof(PathfindingService), "FindPartialCachedPath",
+        [HarmonyPatch(typeof(TurnBasedPathfindingService), "FindPartialCachedPath",
             typeof(UnitMovementAgentBase), typeof(Vector3), typeof(Vector3), typeof(bool))]
         internal static class Partial_Patch
         {
@@ -106,7 +106,7 @@ namespace MultiplayerStability
             }
         }
 
-        [HarmonyPatch(typeof(PathfindingService), "ComputeAndCachePath",
+        [HarmonyPatch(typeof(TurnBasedPathfindingService), "ComputeAndCachePath",
             typeof(UnitMovementAgentBase), typeof(Vector3), typeof(Vector3), typeof(bool), typeof(MechanicEntity))]
         internal static class Computed_Patch
         {
@@ -117,7 +117,7 @@ namespace MultiplayerStability
             }
         }
 
-        [HarmonyPatch(typeof(PathfindingService), nameof(PathfindingService.FindPathChargeTB_Blocking),
+        [HarmonyPatch(typeof(TurnBasedPathfindingService), nameof(TurnBasedPathfindingService.FindPathChargeTB_Blocking),
             typeof(UnitMovementAgentBase), typeof(Vector3), typeof(Vector3), typeof(bool), typeof(MechanicEntity))]
         internal static class Entry_Patch
         {

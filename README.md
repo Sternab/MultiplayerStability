@@ -1,50 +1,43 @@
 # Multiplayer Stability
 
-Multiplayer Stability is a co-op mod for **Warhammer 40,000: Rogue Trader**. It
-contains targeted fixes for reproduced desynchronization paths, diagnostics for unresolved cases,
-and faster save transfer between players.
+Targeted co-op desync fixes and diagnostics for **Warhammer 40,000: Rogue Trader**.
 
-The current release is **v1.0.0** for game build **1.6.1.514**.
+**1.1.0 supports game build 1.7.0.2260.**
+Use **1.0.0** only for game build **1.6.1.514**; it is not compatible with 1.7.
+Public-build startup and static compatibility checks passed. Paired multiplayer testing of 1.1.0
+is still pending.
 
-1.0 is the first stable release, following extended community testing and a tester-reported full
-campaign without a desync. It retains the runtime code and content from 0.9.8, with no new gameplay
-changes. Known limitations remain documented below. Use the same release on every machine and keep
-save backups.
+## What Changes In 1.1
 
-## Features
+Rogue Trader 1.7 implements many fixes previously supplied by this mod. Those patches have been
+removed, including the custom Steam transfer. Fast save transfer now belongs to the game.
 
-- Prevents confirmed paths where local camera, fog, view, UI, physics, or cache state changes
-  synchronized simulation state.
-- Isolates character-preview units from gameplay RNG, facts, auras, UUID allocation, and global
-  rulebook subscriptions.
-- Adds desync reports with state buckets, full RNG fingerprints, Player child hashes, per-entity
-  hashes, and recent creation history.
-- Uses Steam Networking Messages for bulk save data when exact-build compatibility is confirmed.
-  Photon remains the control path and per-peer fallback.
-- Adds framing, transfer identity, size checks, SHA-256 validation, receiver acceptance reporting,
-  retries, and timeouts to the mod's custom network paths.
-- Sequences selected loading barriers that could otherwise leave a peer waiting indefinitely.
+The remaining mod covers fog-dependent mechanics, charge-cache reuse, dash delivery, sleep
+consistency, pause consensus, dialogue command handling, and sequenced loading barriers. It also
+keeps bounded diagnostics for investigating desyncs. It never starts a resync automatically or
+suppresses the game's warning dialog.
 
-The mod does not start a resync automatically and does not suppress Rogue Trader's desync dialog.
+Native dialogue inspection, augmentation barks, achievement rewards, and projectile behavior are
+no longer replaced by the old mod workarounds.
 
 ## Requirements
 
-- Rogue Trader build **1.6.1.514**.
-- The same Multiplayer Stability version on every player.
-- The same gameplay-affecting mods on every player.
-- Steam is required only for accelerated save transfer.
+- The reviewed **1.7.0.2260** game assembly. An unrecognized engine module installs no patches and
+  logs a clear error; later game updates must be reviewed before extending support.
+- The same Multiplayer Stability version and compiled DLL on every player.
+- Matching gameplay-affecting mods. The compatibility handshake does not certify other mods.
+- Save backups. Multiplayer validation of this port is still pending.
 
-GOG and sessions with four to six players have not been field tested. There are no required mod
-dependencies.
+There are no required mod dependencies. GOG and four-to-six-player sessions remain unverified.
 
 ## Installation
 
 ### ModFinder
 
 [ModFinder](https://www.nexusmods.com/warhammer40kroguetrader/mods/146) is the recommended installer.
-If Multiplayer Stability is not yet in its catalog:
+For public releases:
 
-1. Download `MultiplayerStability-1.0.0.zip` from
+1. Download the release ZIP matching your game version from
    [GitHub Releases](https://github.com/Sternab/MultiplayerStability/releases).
 2. Drag the unchanged ZIP onto ModFinder's **Drag zips here to install** area.
 3. Confirm that Multiplayer Stability is installed and enabled on every machine.
@@ -81,11 +74,14 @@ on the in-game Mods page or load its patches.
 Do not extract directly into `Modifications`, and avoid a doubled
 `MultiplayerStability\MultiplayerStability` folder.
 
+
+Update every player's installation together. Do not mix 1.0.0 and 1.1.0.
+
 ## Multiplayer Check
 
 At startup, search `GameLogFull.txt` (see [log location](#troubleshooting-and-reports)) for:
 
-`[MPStability] [Init] Patches applied (`
+`[MPStability] [Init] Patches applied (42 classes).`
 
 Do not continue if the line reports `FAILED`, or if any Multiplayer Stability line contains
 `[Init][ERR]`, `PATTERN NOT FOUND`, or a component `[ERR]`. Patch classes load independently, so one
@@ -98,7 +94,7 @@ are keyed by sender so vanilla's non-owner and simultaneous save-start behavior 
 
 - matching manifest versions and compiled module IDs enable simulation fixes and custom
   protocols;
-- a missing or different build selects vanilla simulation and transfer behavior for compatible
+- a missing or different build selects vanilla simulation and barrier behavior for compatible
   clients that support this protocol (0.9.0 and later);
 - if a peer advertises Multiplayer Stability but the save-sender decision is missing or invalid, the
   client refuses the load rather than enter play with a different policy.
@@ -108,31 +104,20 @@ this decision and remain unsupported in mixed-version sessions. The module ID id
 compiled assembly but does not prove that every Harmony patch installed correctly, so clean startup
 logs are still required.
 
+
 ## Known Limitations
 
-- The weather combat-exit path and Tactician momentum remainder are instrumented, not fixed. The
-  invalid Comfort in Conformity heal trigger is repaired separately, with post-fix field validation
-  pending.
-- Two consecutive Medikit uses preceded forks in the paired v0.9.2 capture. The second included one
-  extra in-tick `GlobalUuid` draw. v0.9.5 records the exact UUID caller but does not alter Medikit
-  behavior until that caller is identified.
-- The achievement-reward, generalized all-unit combat-order, and Proving Ground extra-turn fixes
-  need post-fix field validation. Sorting cannot repair peers that disagree about target membership.
-- Dash delivery removes view-position timing from target delivery, but local movement completion can
-  still select a different tick.
-- Sorting range-query results cannot repair different physics candidate membership.
-- Hidden AI turns run at 1x in multiplayer because the faster vanilla branch uses local visibility.
-- Projectile mechanics use entity geometry instead of local view bones. Starship projectile geometry
-  has limited field coverage.
-- The augmentation screen omits its client-random bark in multiplayer.
-- The nested-answer "new answers" marker is omitted in exact-parity multiplayer because the vanilla
-  UI query can execute and persist an uncached party skill check. Synchronized answer commands use
-  current offered-answer identity instead of vanilla's local transient drop guards.
-- The `There Is Only War...` future-playthrough amulet is not granted while the exact-parity
-  multiplayer fixes are active. The vanilla cabin action uses each peer's local platform achievement
-  to decide a shared inventory write; solo reward behavior is unchanged.
+- Local fog, view state, physics membership, and movement completion remain engine-level inputs.
+  The retained patches address particular branches, not every source of nondeterminism.
+- Hidden AI turns use the ordinary AI speed instead of the fog-dependent 16x branch.
+- The sleep policy keeps combat-relevant units consistent by distance and keeps corpses revealed;
+  NPC-dense and corpse-heavy areas still need performance checks.
+- Dash effects resolve from the endpoint. A local completion tick can still differ.
+- Weather combat-exit decisions and unequal momentum events remain diagnostic investigations.
+  The engine now saves/hashes the Tactician remainder and fixes the invalid healing context.
+- Successful compilation, target checks, and startup testing do not establish multiplayer correctness.
 
-Implementation status and evidence are listed in [DESIGN_NOTES.md](DESIGN_NOTES.md).
+See [DESIGN_NOTES.md](DESIGN_NOTES.md) for retained policies and native replacements.
 
 ## Troubleshooting and Reports
 
@@ -168,29 +153,33 @@ members have been reviewed against the new build.
 The mod adds no save-required content or blueprints. Disable or remove it on every machine before
 the next session. Existing saves then use vanilla multiplayer behavior.
 
+
 ## Building
 
-1. Use `Modding/WhRtModificationTemplate.tar` from the installed Rogue Trader build you are
-   targeting. Do not assume that a previously extracted project was updated with the game.
-2. When reusing an editor project, close Unity and refresh its `Assets/RogueTraderAssemblies`
-   binaries from that template. Preserve existing `.meta` files. Do not copy
-   `WH40KRT_Data/Managed` wholesale because the template contains editor-specific assembly variants.
-3. Open the template in Unity **6000.0.64f1**.
-4. Copy `Assets/Modifications/MultiplayerStability` into the template's
-   `Assets/Modifications/` folder.
-5. Run `Assets > Modification Tools > Build`.
-6. Copy `Blueprints/README.txt` from the source tree into the built mod's `Blueprints` folder. The
-   Owlcat build excludes the text placeholder, and an empty ZIP directory may be discarded by an
-   installer.
-7. Verify the packaged manifest version, DLL timestamp, and non-empty `Blueprints` folder before
-   distribution. Timestamps alone do not identify a release; compare file hashes when checking an
-   existing package.
+The standalone code build uses the installed game's managed assemblies without changing any shared
+Unity editor references:
 
-The published 1.0.0 package reuses the 0.9.8 DLL and content byte-for-byte; only its external manifest
-version changed. Its DLL therefore retains the original build timestamp. Future code changes still
-require a fresh Unity build.
+```powershell
+.\Build.ps1 -GameRoot "PATH_TO_ROGUE_TRADER" -UnityEditor "PATH_TO_UNITY_6000.0.64f1"
+```
 
-The template generates `Generated`; it is intentionally not tracked. No Python tooling is required.
+It writes the DLL and symbols to ignored `artifacts/`. It does not package assets, install anything,
+or publish. It refuses an unreviewed `Code.dll`.
+
+For a complete Unity package, use a **separate project** extracted from the target build's
+`Modding/WhRtModificationTemplate.tar`, copy this repository's mod directory into it, and run
+`Assets > Modification Tools > Build`. Do not overwrite another mod project's editor references.
+Include `Blueprints/README.txt` in the package because installers may discard an empty directory.
+
+The offline target test accepts a local dnSpy/dnlib installation:
+
+```powershell
+.\tests\Verify-Compatibility.ps1 -Managed "GAME\WH40KRT_Data\Managed" -ModDll ".\artifacts\MultiplayerStability.dll" -Dnlib "PATH_TO_DNLIB.dll"
+```
+
+The test reads metadata only. It checks patch bindings, critical fields, IL match counts, and engine
+member references. In-game startup and paired multiplayer testing are separate requirements.
+No game assemblies or decompiled code belong in this repository.
 
 ## Credits
 

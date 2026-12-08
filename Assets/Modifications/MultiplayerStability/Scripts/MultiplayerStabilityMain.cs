@@ -1,33 +1,10 @@
-// =====================================================================================================
-// MultiplayerStability -- co-op stability fixes for Warhammer 40,000: Rogue Trader.
-//
-// The engine runs deterministic lockstep: only commands cross the wire, and every machine must compute
-// bit-identical state (hashed per-tick buckets: player / sceneEntities / areaPersistent / randomState /
-// syncData). The recurring defect family this mod exists for is client-local state -- fog-of-war,
-// camera, render visibility, view bones, UI refresh timing, preview units -- feeding hashed simulation.
-//
-// The repository-root DESIGN_NOTES.md indexes the components, validation status, compatibility
-// rules, and known limitations.
-//
-// PEER COMPATIBILITY:
-//   Subset-safe: diagnostics, UI-only guards, and the transfer acknowledgement pump.
-//   Epoch-gated: custom protocols and every simulation-changing fix. Before each save-transfer
-//                relaunch, peers exchange build identity and the save sender distributes one
-//                exact-build decision directly to every other actor. Incompatible 0.9-series peers
-//                select vanilla behavior. Pre-0.9 builds do not honor that decision and remain
-//                unsupported in mixed-version sessions.
-//
-// Design rules (DESIGN_NOTES.md has the full statement):
-//   - No automatic resync: recovery stays under player control; the mod never forces a reload.
-//   - Patch isolation: a failed class logs [Init][ERR] while unrelated classes continue. A component
-//     spanning several classes can be left partially active, so any startup error invalidates the build
-//     for multiplayer. Runtime failure behavior is documented at each patch site.
-//   - Solo-safe: simulation-changing behavior is MP-gated; solo play takes the vanilla paths.
-//   - Evidence requirement: prevention fixes require a two-sided capture or a complete engine-source
-//     path that identifies the mechanism.
-//
-// General loading-speed work lives in the separate FasterLoadTimes mod.
-// =====================================================================================================
+// Multiplayer Stability 1.1: residual co-op fixes and diagnostics for Rogue Trader 1.7.
+// EngineBuildGuard checks the reviewed engine module before installing any hooks.
+// Simulation fixes and the sequenced loading protocol require an exact-build peer decision.
+// Save transport, preview isolation, visual RNG, and other retired fixes are now native.
+// Diagnostics do not suppress the game's desync dialog or start an automatic resync.
+// Patch classes install independently; any startup error invalidates the build for testing.
+// See DESIGN_NOTES.md for remaining policies, retired components, and validation limits.
 using System;
 using System.Linq;
 using System.Reflection;
@@ -48,13 +25,13 @@ namespace MultiplayerStability
         public static void Initialize(OwlcatModification modification)
         {
             Modification = modification;
+            if (!EngineBuildGuard.IsSupported())
+                return;
+            LogNoThrow("[Init] Multiplayer Stability 1.1.0; engine "
+                + EngineBuildGuard.SupportedVersion + "; save transport is native.");
             LogNoThrow("[Init] Enter point reached; bootstrapping Harmony.");
             var harmony = new Harmony(modification.Manifest.UniqueName);
-            // Per-class patching with isolation -- NOT a blanket PatchAll. PatchAll processes patch classes
-            // sequentially and a single throw (e.g. a TargetMethods that resolves ZERO methods after a game
-            // update -- Harmony throws on target-less classes) aborts EVERYTHING after it, including the
-            // manual Wire() calls below: the transfer stack would silently die and saves fall back to
-            // vanilla speed with no crash. Each class now fails alone, loudly.
+            // Isolate installation errors so diagnostics can identify each failed class.
             int patched = 0, failed = 0;
             Type[] patchTypes;
             try
@@ -84,11 +61,8 @@ namespace MultiplayerStability
                     LogNoThrow("[Init][ERR] patch class " + type.Name + " failed (class inert, others unaffected): " + e.Message);
                 }
             }
-            SafeWire("SteamSaveTransfer", () => SteamSaveTransfer.Wire());
             SafeWire("DesyncWatch", () => DesyncWatch.Wire());
-            SafeWire("WeatherRngFix", () => WeatherRngFix.Wire(harmony));
             SafeWire("LeakDetector", () => LeakDetector.Wire(harmony));        // proactive out-of-tick hashed-draw detector (patch early, before gameplay JIT)
-            SafeWire("PreviewRulebookGuard", () => PreviewRulebookGuard.Wire(harmony)); // block preview-ghost global rulebook subscriptions (registration-time guard; patch early, before gameplay JIT)
             LogNoThrow("[Init] Patches applied (" + patched + " classes"
                 + (failed > 0 ? ", " + failed + " FAILED" : "") + ").");
         }

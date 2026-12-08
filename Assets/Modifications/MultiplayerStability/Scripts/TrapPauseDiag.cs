@@ -1,26 +1,9 @@
-// Trap/pause command diagnostic and null-IK containment.
-//
-// During trap auto-pause, AbstractUnitCommand.OnRun (:830) calls ForceLookAt before setting DidRun=true.
-// ForceRotateToDesired (AbstractUnitEntity.cs:658) writes the simulation orientation, updates the view
-// rotation, and, for a visible unit while paused, calls
-// View.IkController.GrounderIk.ResetPosition(). View visibility and the IK object graph are client-local.
-// A missing IK object throws after the simulation write and aborts UnitCommandBuffer.Tick mid-batch.
-// Retried command residue can then differ between peers. Captures recorded 72 versus 10 null-reference
-// exceptions, 514 versus 107 residual command exceptions, matching affected entity sets, and no RNG
-// difference.
-//
-// The diagnostic records the first 80 paused-window calls per accepted Pause episode and every exception.
-// Each record uses (networkTick, UniqueId, seq), where seq is a per-tick per-unit ordinal. Cross-peer
-// analysis compares records by this key; exception counts alone are insufficient. The budget resets in
-// Game.HandleGameModeChanged when newMode==Pause, with tick regression as a load fallback.
-//
-// Since v0.8.26, a multiplayer-only prefix preserves the orientation write and view rotation but treats
-// a successfully read null IkController or GrounderIk as an omitted reset. Missing reflected members
-// disable containment and return to vanilla behavior. ResetPosition exceptions are unwrapped and
-// rethrown once. The patch does not modify UnitCommandBuffer or suppress unrelated exceptions.
-//
-// IK types are read reflectively because their assembly is not referenced by the template.
-// Diagnostic: subset-safe. Containment: exact parity required.
+// Paused rotation diagnostic. Rogue Trader 1.7 now null-checks the IK graph natively;
+// the mod no longer replaces ForceRotateToDesired. Keep keyed breadcrumbs and exception
+// evidence to validate that path. First 80 breadcrumbs per accepted pause episode;
+// invocation identity is (networkTick, unit, seq). Exceptions propagate unchanged.
+// Diagnostic only, subset-safe. A logged exception does not by itself identify which
+// write completed; compare matching invocation keys across peers before drawing conclusions.
 using System;
 using System.Collections.Generic;
 using System.Reflection;
@@ -101,7 +84,7 @@ namespace MultiplayerStability
             {
                 if (__exception != null && NetworkingManager.IsMultiplayer)
                 {
-                    MultiplayerStabilityMain.Log("[TrapDiag][EXC] ForceRotateToDesired threw AFTER the sim orientation write: unit="
+                    MultiplayerStabilityMain.Log("[TrapDiag][EXC] ForceRotateToDesired threw: unit="
                         + SafeName(__instance)
                         + " tick=" + Game.Instance.RealTimeController.CurrentNetworkTick + " seq=" + __state
                         + " paused=" + Game.Instance.IsPaused
@@ -129,165 +112,6 @@ namespace MultiplayerStability
             catch (Exception)
             {
                 return "?";
-            }
-        }
-
-        // CONTAINMENT (v0.8.26, hardened v0.8.27): reimplement ForceRotateToDesired in MP with a null-safe
-        // IK reset. Runs at LOWER priority than the diagnostic prefix above (so breadcrumbs still record
-        // every invocation) and returns false to skip vanilla; the diagnostic finalizer still wraps
-        // everything, so any exception that escapes is logged as [EXC] with full context before rethrow.
-        // v0.8.27 failure-routing contract (review-hardened):
-        //   - reflection DRIFT (member lookup fails after a game update) -> vanilla, latched, [ERR] once --
-        //     drift must never masquerade as the known defect;
-        //   - successfully READ null IkController/GrounderIk -> the known defect -> contained + logged
-        //     (logging is strictly best-effort: a logger throw cannot re-enable the vanilla NRE);
-        //   - a real ResetPosition() failure -> surfaces ONCE, unwrapped, past our fail-open (no vanilla
-        //     rerun of a non-idempotent reset);
-        //   - anything else unexpected in the reimpl -> vanilla (idempotent writes only at that point).
-        // The orientation FieldRef resolves in Prepare(): if it fails (rename), the patch DECLINES and
-        // vanilla stands -- a static-initializer throw would instead have broken the method entirely.
-        [HarmonyPatch(typeof(AbstractUnitEntity), nameof(AbstractUnitEntity.ForceRotateToDesired))]
-        [HarmonyPriority(Priority.Low)]
-        internal static class ForceRotateToDesired_Containment_Patch
-        {
-            private static AccessTools.FieldRef<AbstractUnitEntity, float> s_orientation;
-            private static bool s_loggedActive;
-            private static bool s_reflectionDrift;
-            private static int s_containedCount;
-
-            private static bool Prepare()
-            {
-                try
-                {
-                    s_orientation = AccessTools.FieldRefAccess<AbstractUnitEntity, float>("m_Orientation");
-                    return s_orientation != null;
-                }
-                catch (Exception e)
-                {
-                    MultiplayerStabilityMain.LogNoThrow(
-                        "[TrapFix][ERR] m_Orientation not resolvable; containment declined: "
-                        + e.Message);
-                    return false;                                // patch not applied at all
-                }
-            }
-
-            private static bool Prefix(AbstractUnitEntity __instance)
-            {
-                if (!MultiplayerCompatibility.SimulationFixesEnabled || s_reflectionDrift)
-                    return true;                                 // vanilla gate, or drift-latched
-                object grounder = null;
-                MethodInfo reset = null;
-                try
-                {
-                    // Vanilla body, faithfully -- the SIM write always happens first and unconditionally.
-                    s_orientation(__instance) = __instance.DesiredOrientation;
-                    bool isPaused = Game.Instance.IsPaused;
-                    var view = __instance.View;
-                    if (view != null && (isPaused || !view.IsVisible))
-                    {
-                        // Deliberately unguarded like vanilla (containment scope is the IK reset ONLY):
-                        view.ViewTransform.rotation = UnityEngine.Quaternion.Euler(0f, __instance.Orientation, 0f);
-                        if (isPaused && view.IsVisible)
-                        {
-                            // Metadata must resolve (else: drift -> vanilla). Only a successfully READ null
-                            // value is the known defect to contain.
-                            var ikProp = AccessTools.Property(view.GetType(), "IkController");
-                            if (ikProp == null)
-                                return Drift("IkController property");
-                            var ik = ikProp.GetValue(view);
-                            if (ik == null)
-                            {
-                                LogContained(__instance, "noik");
-                            }
-                            else
-                            {
-                                var grounderProp = AccessTools.Property(ik.GetType(), "GrounderIk");
-                                if (grounderProp == null)
-                                    return Drift("GrounderIk property");
-                                var g = grounderProp.GetValue(ik);
-                                if (g == null)
-                                {
-                                    LogContained(__instance, "nogrounder");
-                                }
-                                else
-                                {
-                                    reset = g.GetType().GetMethod("ResetPosition", Type.EmptyTypes);
-                                    if (reset == null)
-                                        return Drift("ResetPosition()");
-                                    grounder = g;                // invoke OUTSIDE the fail-open try below
-                                }
-                            }
-                        }
-                    }
-                    LogActiveOnce();                             // best-effort: must not reach the fail-open
-                }
-                catch (Exception)
-                {
-                    // Unexpected failure in the reimpl BEFORE any IK invoke: fall back to vanilla (the
-                    // writes so far are idempotent); whatever threw recurs there and surfaces normally.
-                    return true;
-                }
-                if (grounder != null && reset != null)
-                {
-                    // A real ResetPosition failure is unrelated to null-containment and must surface ONCE:
-                    // unwrap and rethrow PAST our fail-open (no vanilla rerun of a non-idempotent reset).
-                    // The diag finalizer above still logs it with full context.
-                    try
-                    {
-                        reset.Invoke(grounder, null);
-                    }
-                    catch (TargetInvocationException tie)
-                    {
-                        System.Runtime.ExceptionServices.ExceptionDispatchInfo
-                            .Capture(tie.InnerException ?? tie).Throw();
-                    }
-                }
-                return false;                                    // vanilla skipped; batch bookkeeping proceeds
-            }
-
-            private static bool Drift(string member)
-            {
-                s_reflectionDrift = true;
-                MultiplayerStabilityMain.LogNoThrow(
-                    "[TrapFix][ERR] reflection drift (" + member
-                    + " not found); containment disabled, vanilla stands.");
-                return true;                                     // this call and all future calls: vanilla
-            }
-
-            // Strictly best-effort: nothing thrown here may reach the containment path -- a logger failure
-            // re-enabling the vanilla NRE would defeat the fix. This includes the activation log.
-            private static void LogActiveOnce()
-            {
-                try
-                {
-                    if (s_loggedActive)
-                        return;
-                    MultiplayerStabilityMain.Log("[TrapFix] Containment active -- a missing paused-facing IK graph no longer aborts the command batch with an NRE.");
-                    s_loggedActive = true;
-                }
-                catch (Exception)
-                {
-                }
-            }
-
-            // Strictly best-effort: nothing thrown here may reach the containment path -- a logger or tick
-            // failure re-enabling the vanilla NRE would defeat the fix.
-            private static void LogContained(AbstractUnitEntity unit, string kind)
-            {
-                try
-                {
-                    if (s_containedCount >= 200)
-                        return;
-                    s_containedCount++;
-                    MultiplayerStabilityMain.Log("[TrapFix] Contained missing-IK reset: unit="
-                        + (unit != null ? unit.UniqueId : "null")
-                        + " tick=" + Game.Instance.RealTimeController.CurrentNetworkTick
-                        + " " + kind
-                        + (s_containedCount == 200 ? " (containment log cap reached)" : ""));
-                }
-                catch (Exception)
-                {
-                }
             }
         }
 

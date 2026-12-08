@@ -28,8 +28,8 @@
 // the allow-list and identify call sites; they are not suppressed automatically.
 //
 // Limits: (a) Rand.Get() is small and a JIT-inlining candidate. Patching during initialization should
-// precede gameplay JIT; the verification case is the known
-// weather leak in a lightning area. If it stays silent there, hook Rand.RangedRandom/GetFloat too.
+// precede gameplay JIT. The old weather reproduction is no longer a valid activation test in 1.7,
+// which reroutes those draws natively; silence there does not prove this hook is installed.
 // (b) Off-main-thread draws are skipped because IsSimulationTick cannot be read safely there.
 // (c) Mechanics paths that read a view flag without calling Rand.Get are outside this detector's scope.
 using System;

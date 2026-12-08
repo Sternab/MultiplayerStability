@@ -1,12 +1,12 @@
 // Fog gate fix -- mechanics decisions must not read client-local fog-of-war in multiplayer.
 //
 // Entity.IsInFogOfWar is a cached flag written by each client's own fog reveal (Entity.cs:346 -- the
-// setter is driven from the view layer), so two co-op machines can disagree on it. Six mechanics paths
+// setter is driven from the view layer), so two co-op machines can disagree on it. Seven method sites
 // read this state:
 //   1. AreaEffectEntity.ShouldUnitBeInside (aura membership and buff facts).
 //   2. UnitCombatJoinController.ShouldStartCombat (NPC combat entry).
 //   3. LOSGetter.GetBaseValue (buff apply/remove; keeps the separate HasLOS check).
-//   4. UnitMovementAgentBase.TickMovement (8x movement speed and heading snap).
+//   4. UnitMovementAgentBase.TickMovement and CurrentMaxSpeed (heading snap and 8x speed).
 //   5. PartyAwarenessController.Tick (awareness rolls, XP, and trap triggers).
 //   6. RicochetHelper.GetPossibleRicochetTargets (candidate filtering).
 //
@@ -14,7 +14,7 @@
 // fogged; the LOS getter treats in-game units as visible. This does not make each whole method
 // deterministic: trigger-fed CanBeInRange and area membership, View/ViewTransform awareness inputs,
 // movement-agent state, and ricochet candidate discovery remain separate risks. The patch's claim is
-// deliberately narrow: fog/visibility no longer adds another branch at these six sites.
+// deliberately narrow: fog/visibility no longer adds another branch at these seven sites.
 //
 // TurnController.SetTime uses a separate always-1x multiplayer policy in LocalTimeScaleFix.cs.
 // The v0.9 compatibility decision enables these predicate changes only under exact-build parity.
@@ -44,7 +44,7 @@ namespace MultiplayerStability
             var losType = AccessTools.TypeByName("Kingmaker.LOSGetter");
             var los = losType != null ? AccessTools.Method(losType, "GetBaseValue") : null;
             // Channel-B audit batch 2 sites (all the same never-fogged-in-MP policy):
-            //  - TickMovement: fog-gated 8x movement speed + instant heading snap in TB mode; Position is
+            //  - TickMovement / CurrentMaxSpeed: heading snap and 8x movement speed are separate in 1.7. Position is
             //    hashed, so a fog-disputed unit's whole move diverges per tick (base method only -- the
             //    Ship/Continuous/StarSystem overrides contain no fog reads).
             //  - PartyAwarenessController.Tick: the whole awareness pass is fog-gated; one-sided RuleSystem
@@ -53,10 +53,11 @@ namespace MultiplayerStability
             //  - RicochetHelper.GetPossibleRicochetTargets: fog filters the ricochet candidate list, so one
             //    machine can draw the hashed Mechanics pick + execute an extra attack line the other skips.
             var move = AccessTools.Method(typeof(UnitMovementAgentBase), "TickMovement");
+            var speed = AccessTools.PropertyGetter(typeof(UnitMovementAgentBase), "CurrentMaxSpeed");
             var aware = AccessTools.Method(typeof(PartyAwarenessController), "Tick");
             var ricochetType = AccessTools.TypeByName("Kingmaker.RicochetHelper");
             var ricochet = ricochetType != null ? AccessTools.Method(ricochetType, "GetPossibleRicochetTargets") : null;
-            var targets = new[] { inside, start, los, move, aware, ricochet };
+            var targets = new[] { inside, start, los, move, speed, aware, ricochet };
             for (int i = 0; i < targets.Length; i++)
             {
                 if (targets[i] == null)
@@ -75,7 +76,7 @@ namespace MultiplayerStability
             var expectedGetter = expectsVisible
                 ? AccessTools.PropertyGetter(typeof(Entity), nameof(Entity.IsVisibleForPlayer))
                 : AccessTools.PropertyGetter(typeof(Entity), nameof(Entity.IsInFogOfWar));
-            int expected = original.DeclaringType == typeof(UnitMovementAgentBase) ? 2 : 1;
+            int expected = 1;
             var matches = new List<CodeInstruction>();
             foreach (var ci in code)
             {
