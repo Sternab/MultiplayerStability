@@ -3,6 +3,18 @@
 This file records public milestones. Point releases that only corrected builds, diagnostics, or
 documentation are grouped with the behavior they support.
 
+## 1.1.1 (2026-12-11)
+
+- Updates compatibility to public Rogue Trader 1.7.1.1. Version 1.1.0 declines this new engine
+  module and installs no patches; all co-op players should update together.
+- Reviews the hotfix changes, updates the exact-build guard and build/test assertions, and
+  recompiles against the current game assemblies. No new gameplay policy or patch is introduced.
+- The existing combat-capable sleep check uses the engine's updated remote-companion exclusion.
+  Its replicated ambient sleep predicate and all retained patch target methods are unchanged.
+- Offline checks passed: 42 patch classes, 48 target bindings, eight transpiler patterns,
+  173 engine member references, same-output repeat-build hashes, and release archive verification.
+  No game was launched for this release. Startup and paired multiplayer validation are pending.
+
 ## 1.1.0 (2026-12-08)
 
 - Ports the remaining fixes to the public Rogue Trader 1.7.0.2260 build for Processional of the Damned.

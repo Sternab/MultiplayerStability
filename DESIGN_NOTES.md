@@ -2,9 +2,9 @@
 
 ## Status
 
-1.1.0 targets the public Rogue Trader **1.7.0.2260** build. Static compatibility checks and an
-isolated in-game startup test passed. Nothing in this document is a claim of post-port multiplayer
-validation.
+1.1.1 targets the public Rogue Trader **1.7.1.1** build. Compilation, static compatibility checks,
+and package verification passed. No game was launched for this update; startup and paired
+multiplayer validation are pending. The earlier 1.1.0 startup result below applies only to 1.7.0.2260.
 
 The release contains **15 retained components across 17 C# files**, including the entry point and
 engine-build guard. Historical component IDs below remain stable for comparison with 1.0.0.
@@ -70,6 +70,12 @@ untouched; apply failures can leave partial flag writes before vanilla reruns.
 This remains a deliberate behavior change. Far scripted approaches, populated narrative areas,
 starships, and corpse-heavy maps are required regression tests.
 
+In 1.7.1.1, `CanJoinCombat` also excludes uncontrollable remote companions. The mod calls the
+engine predicate rather than duplicating it, so that exclusion is preserved. The new predicate
+reads companion state, party membership, and mechanic features, not local ownership or visibility.
+The ambient sleep method itself is unchanged. The frustum controller adds missing-view guards;
+the mod does not replace that controller or remove those guards.
+
 ## Retired Components
 
 The old implementations remain in git history, not in the 1.1 build.
@@ -109,17 +115,21 @@ achievement or Proving Ground interaction. No proprietary blueprint exports are 
 
 ## Validation
 
-The code compiles directly against the public 1.7.0.2260 assemblies, without changing the shared
+The code compiles directly against the public 1.7.1.1 assemblies, without changing the shared
 Unity project. The metadata test passed with:
 
 - 42 Harmony patch classes and 48 target bindings;
 - one matching getter at each of seven fog sites and the AI time-scale site;
 - 173 engine member references, the manual RNG hook, and selected private fields used by reflection.
 
-The installed Steam build ID `27227578` and Windows depot manifest `126874561063902456` matched
-the public branch on 2026-12-08. Compared with the reviewed media build, only two bug-report UI
-classes and `MovePartyItemsAction` changed in the Code.dll decompile; no retained patch target
-changed. The other eleven reviewed assemblies retained their hashes.
+The installed Steam build ID is `27316751`. During verification on 2026-12-11 the public app build
+advanced to `27320328`, but its Windows depot manifest remained `6290071578505816865`, matching
+the installed and reviewed Windows files. Code.dll retained the reviewed hash and module ID.
+Compared with 1.7.0.2260, the normalized Code.dll decompile has
+24 changed files and one added file (including generated metadata). All retained patch target
+methods and the replicated ambient sleep predicate are unchanged. Nearby changes include combat
+eligibility, missing-view guards, movement/pathfinding, and synchronized Twitch rewards. These
+were reviewed without introducing another gameplay workaround.
 
 Recommended paired multiplayer regression coverage:
 
@@ -130,7 +140,7 @@ Recommended paired multiplayer regression coverage:
 5. Dialogue inspection/selection, augmentation UI, traps, and area transitions.
 6. Narrative-area and corpse-heavy-map performance.
 
-On 2026-12-08 a real game startup test on 1.7.0.2260 installed all 42 patch classes, reported all
+For 1.1.0 only, on 2026-12-08 a real game startup test on 1.7.0.2260 installed all 42 patch classes, reported all
 eight expected transpiler sites, initialized both diagnostics, and reached the startup-complete
 marker. The test used a separate profile with only this native mod enabled; shared UMM loading was
 skipped for that process. It loaded no campaign, sent no UI input, and closed normally. All 78
@@ -142,16 +152,18 @@ support was removed. Missing encyclopedia/AssetBundle messages also appeared; th
 established by this test. None prevented startup. Chargen-time RNG
 candidate records are diagnostic observations, not evidence of a multiplayer divergence.
 
-No multiplayer session has been performed for this port. The release package contains the tested
-DLL and manifest plus unchanged content bundles, localization, settings, and the Blueprints keep-file
-from the public 1.0.0 package. Repeat compilation produced an identical DLL; archive entry hashes
-were checked against the staged package.
+No startup or multiplayer session was performed for 1.1.1. Its release package contains the
+statically checked DLL and updated manifest plus unchanged content bundles, localization, settings,
+and the Blueprints keep-file from public 1.1.0. Repeat compilation to the same output path produced
+an identical DLL; archive entry hashes were checked against staging and unchanged assets against
+the previous release. Builds using a different output directory embed a different portable-PDB
+path, so that comparison is not a byte-reproducibility guarantee across output locations.
 
 ## Build And Publication
 
-The runtime guard checks Code.dll module ID `3f099293-9d65-4571-8c8b-a99e5da16482`.
+The runtime guard checks Code.dll module ID `df23d50c-ca68-41c6-9cef-9de7d0eadff9`.
 The build script additionally checks SHA-256
-`BD71024258E9CE8DF33D8B585D6DB4E1422D81A3E31D156FA75DA24820BA745F`.
+`147616DBBB4EFD26DC98E8B64BBEF03588D1EA2CD7076926C5CFB4C3B36F9B00`.
 
 These identify the reviewed public build, not every future 1.7 update. Compare new assemblies and
 rerun tests before changing the guard. No script in this repository pushes, tags, uploads, or creates

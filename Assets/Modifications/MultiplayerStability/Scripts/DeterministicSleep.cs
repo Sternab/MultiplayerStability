@@ -182,7 +182,7 @@ namespace MultiplayerStability
             }
         }
 
-        // Pure verdict replica of 1.7.0.2260 SleepingUnitsController.ShouldBeSleeping for the
+        // Pure verdict replica of 1.7.1.1 SleepingUnitsController.ShouldBeSleeping for the
         // ambient branch, since the prefix REPLACES vanilla's pass. Vanilla mutates AwakeTimer inside this
         // method; here the verdict only READS it (same pre-decrement semantics as vanilla's >= 0 check) and
         // the aging is STAGED into the apply pass because (a) the deterministic branch bypassed the
@@ -266,8 +266,8 @@ namespace MultiplayerStability
         }
 
         // "Could this unit enter combat?" This uses the engine's current public join predicate so the
-        // deterministic census covers the same candidate set on game build 1.7.0.2260. The predicate and
-        // its inputs must be re-audited after an engine update.
+        // deterministic census covers the same candidate set on game build 1.7.1.1, including its
+        // remote-companion exclusion. Re-audit the predicate and its inputs after an engine update.
         private static bool IsCombatCapable(AbstractUnitEntity unit)
         {
             var baseUnit = unit as BaseUnitEntity;
