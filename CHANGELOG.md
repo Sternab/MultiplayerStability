@@ -15,6 +15,11 @@ documentation are grouped with the behavior they support.
   173 engine member references, same-output repeat-build hashes, and release archive verification.
   No game was launched for this release. Startup and paired multiplayer validation are pending.
 
+- Compatibility rechecked on 2026-12-12 for public game build 1.7.1.2340: Code.dll retains its
+  exact hash and module ID, all offline target checks passed, and recompilation produced the
+  same DLL as released 1.1.1. Documentation and release notes updated; no new mod version,
+  replacement asset, or game launch.
+
 ## 1.1.0 (2026-12-08)
 
 - Ports the remaining fixes to the public Rogue Trader 1.7.0.2260 build for Processional of the Damned.

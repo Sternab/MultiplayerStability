@@ -2,10 +2,12 @@
 
 Targeted co-op desync fixes and diagnostics for **Warhammer 40,000: Rogue Trader**.
 
-**1.1.1 supports game build 1.7.1.1.**
+**1.1.1 supports game builds 1.7.1.1 and 1.7.1.2340.**
 Use **1.1.0** only for game build **1.7.0.2260**.
 Use **1.0.0** only for game build **1.6.1.514**; it is not compatible with 1.7.
 Compilation, static compatibility checks, and package verification passed for 1.1.1.
+The 1.7.1.2340 hotfix has the same Code.dll; offline checks passed again on 2026-12-12.
+Keep the existing 1.1.1 download. No replacement DLL or reinstall is needed for this hotfix.
 In-game startup and paired multiplayer testing of this hotfix update are still pending.
 
 ## What Changes In 1.1
@@ -23,7 +25,7 @@ no longer replaced by the old mod workarounds.
 
 ## Requirements
 
-- The reviewed **1.7.1.1** game assembly. An unrecognized engine module installs no patches and
+- The reviewed game assembly shared by **1.7.1.1** and **1.7.1.2340**. An unrecognized module installs no patches and
   logs a clear error; later game updates must be reviewed before extending support.
 - The same Multiplayer Stability version and compiled DLL on every player.
 - Matching gameplay-affecting mods. The compatibility handshake does not certify other mods.
@@ -84,6 +86,10 @@ Update every player's game and mod installation together. Do not mix mod version
 At startup, search `GameLogFull.txt` (see [log location](#troubleshooting-and-reports)) for:
 
 `[MPStability] [Init] Patches applied (42 classes).`
+
+On 1.7.1.2340, the mod's initialization line still says `engine 1.7.1.1`. This is the label for
+the reviewed code module, which both game builds share; the guard checks its module ID, not the
+displayed game version.
 
 Do not continue if the line reports `FAILED`, or if any Multiplayer Stability line contains
 `[Init][ERR]`, `PATTERN NOT FOUND`, or a component `[ERR]`. Patch classes load independently, so one

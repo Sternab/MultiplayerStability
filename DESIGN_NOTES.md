@@ -2,8 +2,9 @@
 
 ## Status
 
-1.1.1 targets the public Rogue Trader **1.7.1.1** build. Compilation, static compatibility checks,
-and package verification passed. No game was launched for this update; startup and paired
+1.1.1 targets the Code.dll shared by public Rogue Trader **1.7.1.1** and **1.7.1.2340**.
+Compilation, static compatibility checks, and package verification passed. No game was launched
+for either hotfix check; startup and paired
 multiplayer validation are pending. The earlier 1.1.0 startup result below applies only to 1.7.0.2260.
 
 The release contains **15 retained components across 17 C# files**, including the entry point and
@@ -115,14 +116,14 @@ achievement or Proving Ground interaction. No proprietary blueprint exports are 
 
 ## Validation
 
-The code compiles directly against the public 1.7.1.1 assemblies, without changing the shared
+The code compiles directly against the public 1.7.1.2340 assemblies, without changing the shared
 Unity project. The metadata test passed with:
 
 - 42 Harmony patch classes and 48 target bindings;
 - one matching getter at each of seven fog sites and the AI time-scale site;
 - 173 engine member references, the manual RNG hook, and selected private fields used by reflection.
 
-The installed Steam build ID is `27316751`. During verification on 2026-12-11 the public app build
+The 1.7.1.1 check used installed Steam build `27316751`. During verification on 2026-12-11 the public app build
 advanced to `27320328`, but its Windows depot manifest remained `6290071578505816865`, matching
 the installed and reviewed Windows files. Code.dll retained the reviewed hash and module ID.
 Compared with 1.7.0.2260, the normalized Code.dll decompile has
@@ -130,6 +131,14 @@ Compared with 1.7.0.2260, the normalized Code.dll decompile has
 methods and the replicated ambient sleep predicate are unchanged. Nearby changes include combat
 eligibility, missing-view guards, movement/pathfinding, and synchronized Twitch rewards. These
 were reviewed without introducing another gameplay workaround.
+
+On 2026-12-12 the installed and public Steam build was `27331672`, with Windows depot manifest
+`7683300750979110412` and game version 1.7.1.2340. Code.dll is byte-identical to 1.7.1.1 and retains
+the hash and module ID below. The released 1.1.1 DLL passed all metadata checks against this
+installation; rebuilding at the same output path produced the exact released DLL hash
+`60B2D949DF79036A3936B494CA56E5B5B20E2E59999B468AEFDF635ACF20DA27`.
+No code, manifest, tag, or release ZIP was changed. This is an offline compatibility recheck,
+not a gameplay or blueprint regression test. The initialization label remains `engine 1.7.1.1`.
 
 Recommended paired multiplayer regression coverage:
 
@@ -165,6 +174,6 @@ The runtime guard checks Code.dll module ID `df23d50c-ca68-41c6-9cef-9de7d0eadff
 The build script additionally checks SHA-256
 `147616DBBB4EFD26DC98E8B64BBEF03588D1EA2CD7076926C5CFB4C3B36F9B00`.
 
-These identify the reviewed public build, not every future 1.7 update. Compare new assemblies and
+These identify the reviewed code module shared by the two listed builds, not every future 1.7 update. Compare new assemblies and
 rerun tests before changing the guard. No script in this repository pushes, tags, uploads, or creates
 a release.
