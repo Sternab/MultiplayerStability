@@ -2,10 +2,9 @@
 
 ## Status
 
-1.1.1 targets the Code.dll shared by public Rogue Trader **1.7.1.1** and **1.7.1.2340**.
-Compilation, static compatibility checks, and package verification passed. No game was launched
-for either hotfix check; startup and paired
-multiplayer validation are pending. The earlier 1.1.0 startup result below applies only to 1.7.0.2260.
+1.1.2 targets the Code.dll from public Rogue Trader **1.7.1.5**. Compilation, static compatibility
+checks and package verification passed. No game was launched for this release. Startup and paired
+multiplayer validation are pending. The 1.1.0 startup result below applies only to 1.7.0.2260.
 
 The release contains **15 retained components across 17 C# files**, including the entry point and
 engine-build guard. Historical component IDs below remain stable for comparison with 1.0.0.
@@ -116,12 +115,26 @@ achievement or Proving Ground interaction. No proprietary blueprint exports are 
 
 ## Validation
 
-The code compiles directly against the public 1.7.1.2340 assemblies, without changing the shared
+### 1.1.2 on Rogue Trader 1.7.1.5
+
+On 2026-12-15 the installed game matched public Steam build `27392449` and Windows depot
+2186681 manifest `7611048307565798213`. Comparing the normalized Code.dll decompiles against
+the module shared by 1.7.1.1 and 1.7.1.2340 identified one changed file out of 10,606.
+`OutOfCasterTurnFactActivator` now excludes the preparation turn and clears the effect when
+preparation starts or turn-based mode ends. No retained patch target or replicated sleep
+predicate changed. This comparison covers Code.dll, not the game's blueprint or narrative data.
+
+The mod compiled directly against the installed game assemblies without changing the shared
 Unity project. The metadata test passed with:
 
 - 42 Harmony patch classes and 48 target bindings;
 - one matching getter at each of seven fog sites and the AI time-scale site;
 - 173 engine member references, the manual RNG hook, and selected private fields used by reflection.
+
+Two builds at the same output path produced identical DLLs. All seven ZIP entries matched
+staging. The five files other than the DLL and manifest matched the published 1.1.1 ZIP.
+
+### Earlier Builds
 
 The 1.7.1.1 check used installed Steam build `27316751`. During verification on 2026-12-11 the public app build
 advanced to `27320328`, but its Windows depot manifest remained `6290071578505816865`, matching
@@ -133,14 +146,14 @@ eligibility, missing-view guards, movement/pathfinding, and synchronized Twitch 
 were reviewed without introducing another gameplay workaround.
 
 On 2026-12-12 the installed and public Steam build was `27331672`, with Windows depot manifest
-`7683300750979110412` and game version 1.7.1.2340. Code.dll is byte-identical to 1.7.1.1 and retains
-the hash and module ID below. The released 1.1.1 DLL passed all metadata checks against this
+`7683300750979110412` and game version 1.7.1.2340. Its Code.dll was byte-identical to the
+1.7.1.1 module. The released 1.1.1 DLL passed all metadata checks against this
 installation; rebuilding at the same output path produced the exact released DLL hash
 `60B2D949DF79036A3936B494CA56E5B5B20E2E59999B468AEFDF635ACF20DA27`.
 No code, manifest, tag, or release ZIP was changed. This is an offline compatibility recheck,
-not a gameplay or blueprint regression test. The initialization label remains `engine 1.7.1.1`.
+not a gameplay or blueprint regression test. The 1.1.1 startup label read `engine 1.7.1.1`.
 
-Recommended paired multiplayer regression coverage:
+### Recommended Multiplayer Tests
 
 1. Clean startup: seven FogGate lines, one TimeScaleFix line, diagnostics armed, no patch errors.
 2. Exact compatibility decision, native Steam transfer, Photon fallback where available, reconnect.
@@ -148,6 +161,8 @@ Recommended paired multiplayer regression coverage:
 4. Officer extra turns with Cyber Eagle, Tactician healing, and different platform achievements.
 5. Dialogue inspection/selection, augmentation UI, traps, and area transitions.
 6. Narrative-area and corpse-heavy-map performance.
+
+### Previous Test Results
 
 For 1.1.0 only, on 2026-12-08 a real game startup test on 1.7.0.2260 installed all 42 patch classes, reported all
 eight expected transpiler sites, initialized both diagnostics, and reached the startup-complete
@@ -170,10 +185,10 @@ path, so that comparison is not a byte-reproducibility guarantee across output l
 
 ## Build And Publication
 
-The runtime guard checks Code.dll module ID `df23d50c-ca68-41c6-9cef-9de7d0eadff9`.
+The runtime guard checks Code.dll module ID `9ce55b61-732e-46c7-8805-589cb3073080`.
 The build script additionally checks SHA-256
-`147616DBBB4EFD26DC98E8B64BBEF03588D1EA2CD7076926C5CFB4C3B36F9B00`.
+`5BED2D6E7CA5ADF49B3D048A141A687EF9403B6C86429847181437DA6015B211`.
 
-These identify the reviewed code module shared by the two listed builds, not every future 1.7 update. Compare new assemblies and
+These identify the reviewed 1.7.1.5 module, not every future 1.7 update. Compare new assemblies and
 rerun tests before changing the guard. No script in this repository pushes, tags, uploads, or creates
 a release.

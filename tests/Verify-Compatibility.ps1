@@ -13,7 +13,7 @@ $modules = @('Code', 'RogueTrader.GameCore', 'StatefulRandom') | ForEach-Object 
 $mod = [dnlib.DotNet.ModuleDefMD]::Load((Resolve-Path $ModDll).Path, $context)
 $types = @{}
 foreach ($module in $modules) { foreach ($type in $module.GetTypes()) { $types[$type.FullName] = $type } }
-if ($modules[0].Mvid.ToString() -ne 'df23d50c-ca68-41c6-9cef-9de7d0eadff9') {
+if ($modules[0].Mvid.ToString() -ne '9ce55b61-732e-46c7-8805-589cb3073080') {
     throw 'Unreviewed Code.dll. Review targets and the runtime build guard before changing this assertion.'
 }
 $guard = $mod.GetTypes() | Where-Object FullName -eq 'MultiplayerStability.EngineBuildGuard'

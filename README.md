@@ -2,13 +2,18 @@
 
 Targeted co-op desync fixes and diagnostics for **Warhammer 40,000: Rogue Trader**.
 
-**1.1.1 supports game builds 1.7.1.1 and 1.7.1.2340.**
-Use **1.1.0** only for game build **1.7.0.2260**.
-Use **1.0.0** only for game build **1.6.1.514**; it is not compatible with 1.7.
-Compilation, static compatibility checks, and package verification passed for 1.1.1.
-The 1.7.1.2340 hotfix has the same Code.dll; offline checks passed again on 2026-12-12.
-Keep the existing 1.1.1 download. No replacement DLL or reinstall is needed for this hotfix.
-In-game startup and paired multiplayer testing of this hotfix update are still pending.
+**For Rogue Trader 1.7.1.5, use Multiplayer Stability 1.1.2.** Update every player together.
+Version 1.1.1 installs no patches on this game build.
+
+| Rogue Trader | Multiplayer Stability |
+|---|---|
+| 1.7.1.5 | [1.1.2](https://github.com/Sternab/MultiplayerStability/releases/tag/v1.1.2) |
+| 1.7.1.1 or 1.7.1.2340 | [1.1.1](https://github.com/Sternab/MultiplayerStability/releases/tag/v1.1.1) |
+| 1.7.0.2260 | [1.1.0](https://github.com/Sternab/MultiplayerStability/releases/tag/v1.1.0) |
+| 1.6.1.514 | [1.0.0](https://github.com/Sternab/MultiplayerStability/releases/tag/v1.0.0) |
+
+Version 1.1.2 passed offline build, patch compatibility and package checks. In-game startup
+and multiplayer testing are pending.
 
 ## What Changes In 1.1
 
@@ -25,8 +30,8 @@ no longer replaced by the old mod workarounds.
 
 ## Requirements
 
-- The reviewed game assembly shared by **1.7.1.1** and **1.7.1.2340**. An unrecognized module installs no patches and
-  logs a clear error; later game updates must be reviewed before extending support.
+- The game build matching your mod version above. On an unrecognized engine module, the mod
+  logs an error and installs no patches.
 - The same Multiplayer Stability version and compiled DLL on every player.
 - Matching gameplay-affecting mods. The compatibility handshake does not certify other mods.
 - Save backups. Multiplayer validation of this port is still pending.
@@ -77,19 +82,16 @@ on the in-game Mods page or load its patches.
 Do not extract directly into `Modifications`, and avoid a doubled
 `MultiplayerStability\MultiplayerStability` folder.
 
-
-Update every player's game and mod installation together. Do not mix mod versions, including
-1.1.0 and 1.1.1.
+Do not mix mod versions in a co-op session.
 
 ## Multiplayer Check
 
 At startup, search `GameLogFull.txt` (see [log location](#troubleshooting-and-reports)) for:
 
-`[MPStability] [Init] Patches applied (42 classes).`
-
-On 1.7.1.2340, the mod's initialization line still says `engine 1.7.1.1`. This is the label for
-the reviewed code module, which both game builds share; the guard checks its module ID, not the
-displayed game version.
+```text
+[MPStability] [Init] Multiplayer Stability 1.1.2; engine 1.7.1.5; save transport is native.
+[MPStability] [Init] Patches applied (42 classes).
+```
 
 Do not continue if the line reports `FAILED`, or if any Multiplayer Stability line contains
 `[Init][ERR]`, `PATTERN NOT FOUND`, or a component `[ERR]`. Patch classes load independently, so one
