@@ -27,7 +27,7 @@ namespace MultiplayerStability
             Modification = modification;
             if (!EngineBuildGuard.IsSupported())
                 return;
-            LogNoThrow("[Init] Multiplayer Stability 1.1.2; engine "
+            LogNoThrow("[Init] Multiplayer Stability 1.1.3; engine "
                 + EngineBuildGuard.SupportedVersion + "; save transport is native.");
             LogNoThrow("[Init] Enter point reached; bootstrapping Harmony.");
             var harmony = new Harmony(modification.Manifest.UniqueName);

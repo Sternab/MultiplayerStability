@@ -3,6 +3,14 @@
 This file records public milestones. Point releases that only corrected builds, diagnostics, or
 documentation are grouped with the behavior they support.
 
+## 1.1.3 (2026-12-17)
+
+- Adds support for Rogue Trader 1.7.2.2442. Version 1.1.2 installs no patches on this
+  game build. Update all players together.
+- Updates the engine checks and recompiles against the new game assemblies. No changes
+  to gameplay patches, network protocols or native save transfer.
+- Verification is offline only. In-game startup and multiplayer testing are pending.
+
 ## 1.1.2 (2026-12-15)
 
 - Adds support for Rogue Trader 1.7.1.5. The game changed its engine module ID, so 1.1.1

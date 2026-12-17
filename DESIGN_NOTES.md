@@ -2,7 +2,7 @@
 
 ## Status
 
-1.1.2 targets the Code.dll from public Rogue Trader **1.7.1.5**. Compilation, static compatibility
+1.1.3 targets the Code.dll from public Rogue Trader **1.7.2.2442**. Compilation, static compatibility
 checks and package verification passed. No game was launched for this release. Startup and paired
 multiplayer validation are pending. The 1.1.0 startup result below applies only to 1.7.0.2260.
 
@@ -115,6 +115,21 @@ achievement or Proving Ground interaction. No proprietary blueprint exports are 
 
 ## Validation
 
+### 1.1.3 on Rogue Trader 1.7.2.2442
+
+On 2026-12-17 the installed game matched public Steam build `27476554`, Windows depot
+2186681 manifest `3996991959900680658`. Compared with 1.7.1.5, the normalized Code.dll
+decompile had 110 changed files, 13 additions and one removal. Two classes we patch
+changed: `Game` resets the ability targeting cache during teardown, and
+`UnitMovementAgentBase` can force a path blocker refresh. Neither change touches
+our target methods. The sleep predicate is unchanged.
+
+Offline checks covered 42 Harmony classes, 48 bindings, eight transpiler patterns,
+173 engine member references, the RNG hook and selected reflected fields. Repeat builds
+at the same output path matched. All seven ZIP entries matched staging, including
+five unchanged data and configuration files from 1.1.2. These checks do not establish
+whether the game's co-op fixes resolve specific multiplayer scenarios.
+
 ### 1.1.2 on Rogue Trader 1.7.1.5
 
 On 2026-12-15 the installed game matched public Steam build `27392449` and Windows depot
@@ -185,10 +200,10 @@ path, so that comparison is not a byte-reproducibility guarantee across output l
 
 ## Build And Publication
 
-The runtime guard checks Code.dll module ID `9ce55b61-732e-46c7-8805-589cb3073080`.
+The runtime guard checks Code.dll module ID `403eec2d-f455-4166-b0ce-fe546f0594a2`.
 The build script additionally checks SHA-256
-`5BED2D6E7CA5ADF49B3D048A141A687EF9403B6C86429847181437DA6015B211`.
+`FF4DF01A58BE78BD8D4429D78F13F43EC95273B9ABE0C48947FEC60D2D629480`.
 
-These identify the reviewed 1.7.1.5 module, not every future 1.7 update. Compare new assemblies and
+These identify the reviewed 1.7.2.2442 module, not every future 1.7 update. Compare new assemblies and
 rerun tests before changing the guard. No script in this repository pushes, tags, uploads, or creates
 a release.

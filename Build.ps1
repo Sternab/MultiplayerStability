@@ -7,8 +7,8 @@ $ErrorActionPreference = 'Stop'
 $managed = Join-Path $GameRoot 'WH40KRT_Data\Managed'
 $compiler = Join-Path $UnityEditor 'Editor\Data\DotNetSdkRoslyn\csc.dll'
 $code = Join-Path $managed 'Code.dll'
-if ((Get-FileHash -LiteralPath $code -Algorithm SHA256).Hash -ne '5BED2D6E7CA5ADF49B3D048A141A687EF9403B6C86429847181437DA6015B211') {
-    throw 'This source targets the reviewed 1.7.1.5 Code.dll. Review a different build before compiling.'
+if ((Get-FileHash -LiteralPath $code -Algorithm SHA256).Hash -ne 'FF4DF01A58BE78BD8D4429D78F13F43EC95273B9ABE0C48947FEC60D2D629480') {
+    throw 'This source targets the reviewed 1.7.2.2442 Code.dll. Review a different build before compiling.'
 }
 if (!(Test-Path -LiteralPath $compiler)) { throw "Compiler not found: $compiler" }
 $null = New-Item -ItemType Directory -Path $Output -Force

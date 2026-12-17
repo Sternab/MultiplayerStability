@@ -2,17 +2,18 @@
 
 Targeted co-op desync fixes and diagnostics for **Warhammer 40,000: Rogue Trader**.
 
-**For Rogue Trader 1.7.1.5, use Multiplayer Stability 1.1.2.** Update every player together.
-Version 1.1.1 installs no patches on this game build.
+**For Rogue Trader 1.7.2.2442, use Multiplayer Stability 1.1.3.** Update every player together.
+Version 1.1.2 installs no patches on this game build.
 
 | Rogue Trader | Multiplayer Stability |
 |---|---|
+| 1.7.2.2442 | [1.1.3](https://github.com/Sternab/MultiplayerStability/releases/tag/v1.1.3) |
 | 1.7.1.5 | [1.1.2](https://github.com/Sternab/MultiplayerStability/releases/tag/v1.1.2) |
 | 1.7.1.1 or 1.7.1.2340 | [1.1.1](https://github.com/Sternab/MultiplayerStability/releases/tag/v1.1.1) |
 | 1.7.0.2260 | [1.1.0](https://github.com/Sternab/MultiplayerStability/releases/tag/v1.1.0) |
 | 1.6.1.514 | [1.0.0](https://github.com/Sternab/MultiplayerStability/releases/tag/v1.0.0) |
 
-Version 1.1.2 passed offline build, patch compatibility and package checks. In-game startup
+Version 1.1.3 passed offline build, patch compatibility and package checks. In-game startup
 and multiplayer testing are pending.
 
 ## What Changes In 1.1
@@ -89,7 +90,7 @@ Do not mix mod versions in a co-op session.
 At startup, search `GameLogFull.txt` (see [log location](#troubleshooting-and-reports)) for:
 
 ```text
-[MPStability] [Init] Multiplayer Stability 1.1.2; engine 1.7.1.5; save transport is native.
+[MPStability] [Init] Multiplayer Stability 1.1.3; engine 1.7.2.2442; save transport is native.
 [MPStability] [Init] Patches applied (42 classes).
 ```
 
