@@ -1,4 +1,4 @@
-// Multiplayer Stability 1.1: residual co-op fixes and diagnostics for Rogue Trader 1.7.
+// Multiplayer Stability 1.2: residual co-op fixes and diagnostics for Rogue Trader 1.7.
 // EngineBuildGuard checks the reviewed engine module before installing any hooks.
 // Simulation fixes and the sequenced loading protocol require an exact-build peer decision.
 // Save transport, preview isolation, visual RNG, and other retired fixes are now native.
@@ -25,9 +25,9 @@ namespace MultiplayerStability
         public static void Initialize(OwlcatModification modification)
         {
             Modification = modification;
-            if (!EngineBuildGuard.IsSupported())
+            if (!Installation.Validate(modification))
                 return;
-            LogNoThrow("[Init] Multiplayer Stability 1.1.3; engine "
+            LogNoThrow("[Init] Multiplayer Stability " + Installation.Version + "; engine "
                 + EngineBuildGuard.SupportedVersion + "; save transport is native.");
             LogNoThrow("[Init] Enter point reached; bootstrapping Harmony.");
             var harmony = new Harmony(modification.Manifest.UniqueName);

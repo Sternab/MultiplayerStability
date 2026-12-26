@@ -1,5 +1,5 @@
 // Out-of-tick leak detector (v0.7.0). Reports a leaking call site on one machine before a paired
-// desync capture is available. It also works in solo sessions.
+// desync capture is available. It only collects during multiplayer.
 //
 // Several confirmed desyncs involved view code drawing a hashed RNG stream or minting a hashed
 // entity/fact id outside deterministic execution. This class has one testable invariant:
@@ -14,11 +14,10 @@
 //   - RealTimeController.IsSimulationTick (RealTimeController.cs:334) identifies simulation execution.
 //   - Rand.Get()'s built-in DisableStatefulRandomContext branch (Rand.cs:52) already diverts whitelisted
 //     view-time draws to the non-hashed fallback.
-//   - During simulation ticks, the GlobalUuid Rand alone is forwarded to DesyncWatch's bounded ring with
-//     its managed call site. This closes the attribution gap for ItemEntity, AbilityData, and other UUID
-//     callers that do not pass through EntityFact.Attach.
+//   - Count observed multiplayer draws, with a bounded caller sample. The fact
+//     hook independently records blueprint and owner, not a guessed attribution.
 //
-// A Harmony prefix reports a main-thread draw when the Rand belongs to a hashed stream, execution is
+// A Harmony prefix samples a main-thread draw when the Rand belongs to a hashed stream, execution is
 // outside a simulation tick, and DisableStatefulRandomContext is not active. The stack identifies the
 // call site for review.
 //
@@ -53,8 +52,11 @@ namespace MultiplayerStability
         private static Dictionary<Rand, string> s_hashedStreams;
         private static Rand s_globalUuidRand;
         private static int s_mainThreadId;
-        private static readonly Dictionary<string, int> s_logCount = new Dictionary<string, int>();
-        private const int PerSiteCap = 6;
+        private static readonly HashSet<string> Reported = new HashSet<string>();
+        private const int SamplesPerTick = 4;
+        private static int s_sampleTick = int.MinValue;
+        private static readonly HashSet<Rand> Sampled = new HashSet<Rand>();
+        private static readonly HashSet<Rand> OutsideSamples = new HashSet<Rand>();
         private const int MaxDistinctSites = 256;
         private static bool s_siteTableCapLogged;
 
@@ -80,7 +82,7 @@ namespace MultiplayerStability
                     throw new MissingMethodException(typeof(Rand).FullName, nameof(Rand.Get));
                 var prefix = new HarmonyMethod(AccessTools.Method(typeof(LeakDetector), nameof(OnRandGet)));
                 harmony.Patch(target, prefix: prefix);
-                MultiplayerStabilityMain.LogNoThrow("[LeakDetector] Armed; watching " + s_hashedStreams.Count
+                MultiplayerStabilityMain.LogNoThrow("[LeakDetector] Armed in multiplayer; watching " + s_hashedStreams.Count
                     + " hashed RNG streams for candidate out-of-tick draws (log-only).");
                 if (s_globalUuidRand == null)
                 {
@@ -96,8 +98,7 @@ namespace MultiplayerStability
             }
         }
 
-        // Prefix on Rand.Get(). HOT PATH: simulation draws pay one reference comparison against the
-        // GlobalUuid Rand; stack walking occurs only for an actual serialized UUID draw.
+        // Count every observed main-thread draw, even when caller sampling is exhausted.
         private static void OnRandGet(Rand __instance)
         {
             try
@@ -110,36 +111,32 @@ namespace MultiplayerStability
                 var rtc = game != null ? game.RealTimeController : null;
                 if (rtc == null)
                     return;
-                if (rtc.IsSimulationTick)
+                if (!s_hashedStreams.TryGetValue(__instance, out string name)
+                    || !NetworkingManager.IsMultiplayer
+                    || ContextData<DisableStatefulRandomContext>.Current)
+                    return;
+                bool inTick = rtc.IsSimulationTick;
+                int tick = rtc.CurrentNetworkTick;
+                DesyncWatch.RecordEvent(inTick ? "draw" : "outside", name);
+                if (s_sampleTick != tick)
                 {
-                    // GlobalUuid is the one in-tick stream whose caller identity is needed after a
-                    // count fork. Do not record DisableStatefulRandomContext calls: Rand.Get diverts
-                    // those to the non-hashed fallback and the serialized stream does not advance.
-                    if (ReferenceEquals(__instance, s_globalUuidRand)
-                        && NetworkingManager.IsMultiplayer
-                        && !ContextData<DisableStatefulRandomContext>.Current)
-                    {
-                        DesyncWatch.RecordGlobalUuidDraw(DescribeStack());
-                    }
-                    return;
+                    s_sampleTick = tick;
+                    Sampled.Clear();
+                    OutsideSamples.Clear();
                 }
-                if (ContextData<DisableStatefulRandomContext>.Current)
-                    return;                                   // engine already diverts this to the non-hashed fallback
-                // Loading and character-setup callbacks produce a high volume of initialization draws while
-                // synchronized gameplay is not advancing. This detector excludes the whole loading-screen
-                // window because its purpose is to identify actionable runtime callers, not to prove loading
-                // symmetry. The exclusion is a diagnostic blind spot, not evidence that those draws are safe.
-                // Cover both the area-swap flag and the wider visible loading-screen interval.
-                var lp = LoadingProcess.Instance;
-                if (lp != null && (lp.IsLoadingInProcess || lp.IsLoadingScreenActive))
+                // Keep counts even after the stack budget is spent. Reserve one
+                // sample for GlobalUuid, which can mint hundreds of IDs in one tick.
+                int limit = ReferenceEquals(__instance, s_globalUuidRand) ? SamplesPerTick : SamplesPerTick - 1;
+                if (inTick ? Sampled.Count >= limit || !Sampled.Add(__instance)
+                           : OutsideSamples.Count >= limit || !OutsideSamples.Add(__instance))
                     return;
-                string name;
-                if (!s_hashedStreams.TryGetValue(__instance, out name))
-                    return;                                   // a non-hashed stream drawn out-of-tick = harmless
-                // A call path alone cannot prove that every peer executes the same lifecycle callback. Report
-                // view attach, animation setup, and similar paths as candidates instead of allow-listing them.
                 string site = DescribeStack();
-                ReportLeak(name, site);
+                DesyncWatch.RecordEvent(inTick ? "sample" : "outsideSample", name, site);
+                if (inTick)
+                    return;
+                var lp = LoadingProcess.Instance;
+                if (lp == null || !(lp.IsLoadingInProcess || lp.IsLoadingScreenActive))
+                    ReportLeak(name, site);
             }
             catch (Exception)
             {
@@ -150,34 +147,26 @@ namespace MultiplayerStability
         private static void ReportLeak(string stream, string site)
         {
             string key = stream + "\n" + site;
-            int n;
-            if (!s_logCount.TryGetValue(key, out n))
+            if (Reported.Count >= MaxDistinctSites)
             {
-                if (s_logCount.Count >= MaxDistinctSites)
+                if (!s_siteTableCapLogged)
                 {
-                    if (!s_siteTableCapLogged)
-                    {
-                        MultiplayerStabilityMain.LogNoThrow(
-                            "[LeakDetector] distinct call-site cap reached; new sites are omitted this session.");
-                        s_siteTableCapLogged = true;
-                    }
-                    return;
+                    s_siteTableCapLogged = true;
+                    MultiplayerStabilityMain.LogNoThrow("[LeakDetector] Call-site log capped; local history remains active.");
                 }
-                n = 0;
-            }
-            if (n >= PerSiteCap)
                 return;
-            s_logCount[key] = n + 1;
-            string tail = (n + 1 == PerSiteCap)
-                ? " (further records for this stream/site suppressed this session)"
-                : "";
-            MultiplayerStabilityMain.LogNoThrow("[LeakDetector] CANDIDATE out-of-tick hashed draw: stream='"
-                + stream + "' site=" + site + tail);
+            }
+            if (Reported.Add(key))
+                MultiplayerStabilityMain.LogNoThrow("[LeakDetector] Sampled RNG outside simulation "
+                    + "(diagnostic only, not a connection error): stream='" + stream + "' site=" + site);
         }
 
         internal static void ResetSession()
         {
-            s_logCount.Clear();
+            Sampled.Clear();
+            OutsideSamples.Clear();
+            s_sampleTick = int.MinValue;
+            Reported.Clear();
             s_siteTableCapLogged = false;
         }
 

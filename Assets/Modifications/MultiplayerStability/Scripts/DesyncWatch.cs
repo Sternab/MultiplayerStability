@@ -11,16 +11,18 @@
 //      and no vanilla mismatch callback, so later desyncs notify without repeating one unresolved fork;
 //   5. marks transition-adjacent reports in the log. The vanilla UIDesyncHandler always remains active;
 //   6. labels Owlcat's opt-in remote desync metadata with the mod version and compatibility state;
-//   7. records every in-tick GlobalUuid caller plus semantic EntityFact attachments so a paired dump can
-//      distinguish raw item, ability, entity, and fact creation paths;
-//   8. on serious reports, hashes the class-valued child roots used by Player.GetHash128 independently,
-//      alongside the existing standalone scene-entity hashes.
+//   7. records observed main-thread RNG counts, sampled callers and semantic fact attachments;
+//   8. freezes bounded histories and standalone state fingerprints at the first mismatch.
+//      Serious reports extend the incident and add component detail. No new telemetry.
 using System;
 using System.Collections.Generic;
 using System.Text;
 using HarmonyLib;
 using Kingmaker;
 using Kingmaker.Controllers.Net;
+using Kingmaker.Blueprints.Facts;
+using Kingmaker.Blueprints;
+using Kingmaker.UI.Models.UnitSettings;
 using Kingmaker.EntitySystem;
 using Kingmaker.EntitySystem.Entities.Base;
 using Kingmaker.EntitySystem.Persistence;
@@ -47,25 +49,14 @@ namespace MultiplayerStability
         private static readonly int[] s_hashRingHash = new int[HashRingSize];
         private static int s_hashRingCount;
 
-        // ~30s of per-tick RNG history at 20 tps, so a desync dump reaches back far enough to catch the
-        // FIRST diverging tick (a stream can diverge long before detection while others stay in sync).
-        private const int RngRingSize = 600;
-        private static readonly int[] s_rngRingTick = new int[RngRingSize];
-        private static readonly string[] s_rngRingStreams = new string[RngRingSize];
-        private static int s_rngRingCount;
+        // Separate budgets: a busy buff tick cannot evict the stream history.
+        private static readonly IncidentHistory Streams = new IncidentHistory(4096);
+        private static readonly IncidentHistory Events = new IncidentHistory(8192);
         private static RandState[] s_prevStates;
         private static int s_lastObservedTick = int.MinValue;
-
-        // GlobalUuid attribution. The stream also mints IDs for ItemEntity, AbilityData, combat groups,
-        // and several other objects, so EntityFact.Attach alone cannot account for every draw. This ring
-        // receives raw call-site records from LeakDetector's Rand.Get prefix and semantic fact-attachment
-        // records from the patch below. A paired diff can therefore identify both the caller and, for facts,
-        // the concrete blueprint and owner.
-        private const int UuidRingSize = 1024;
-        private const int UuidDumpLimit = 700;
-        private static readonly int[] s_uuidRingTick = new int[UuidRingSize];
-        private static readonly string[] s_uuidRingWhat = new string[UuidRingSize];
-        private static int s_uuidRingCount;
+        private static int s_historyStart = int.MinValue;
+        private static IncidentReport s_first;
+        private static string s_file;
 
         private static BaseDesyncDetectionStrategy s_strategy;
         private static BaseDesyncDetectionStrategy s_wiredStrategy;
@@ -160,55 +151,48 @@ namespace MultiplayerStability
             field.SetValue(strategy, new CompositeDesyncHandler(list));
         }
 
-        // Hash every scene entity as a standalone root. RecursiveReferences is reset around each entity so
-        // an earlier traversal cannot change a later result. Full 128-bit hashes and sorted identities make
-        // two peers' output mechanically diffable. These are decomposition fingerprints, not a promise that
-        // concatenating them reproduces the engine's aggregate scene hash.
-        private static void DumpSceneEntityHashes(HashableState data)
+        // These independent roots localize a difference. They do not reconstruct
+        // the game's aggregate hash. Never resolve or create a missing part.
+        private static void CaptureEntities(HashableState data, IncidentSnapshot snapshot)
         {
-            try
+            var entities = data.sceneEntitiesState?.AllEntityData;
+            if (entities == null)
+                return;
+            foreach (var entity in entities)
             {
-                var scene = data.sceneEntitiesState;
-                var entities = scene?.AllEntityData;
-                if (entities == null)
-                    return;
-                var lines = new List<string>(entities.Count);
-                foreach (var e in entities)
+                if (entity == null)
+                    continue;
+                if (snapshot.Entities.Count >= 2048)
                 {
-                    if (e == null)
-                        continue;
-                    try
+                    snapshot.Truncated = true;
+                    break;
+                }
+                string id = entity.GetType().Name + "#" + (entity.UniqueId ?? "?");
+                AddHash(snapshot.Entities, id, entity);
+                if (snapshot.Stage != "serious")
+                    continue;
+                try
+                {
+                    foreach (var part in entity.Parts.GetAll<EntityPart>())
                     {
-                        RecursiveReferences.Reset();
-                        Hash128 hash = ClassHasher<Entity>.GetHash128(e);
-                        // Entity.ToString() reads View.GO.name, which is client-local and makes an otherwise
-                        // useful cross-peer diff noisy. Type plus synchronized UniqueId is the stable key.
-                        string id = e.GetType().Name + "#" + (e.UniqueId ?? "?");
-                        lines.Add(id + " = " + hash);
+                        if (snapshot.Components.Count >= 4096) { snapshot.Truncated = true; break; }
+                        if (!(part is PartUnitUISettings))
+                            AddHash(snapshot.Components, id + "/part/" + part.GetType().Name, part);
                     }
-                    finally
+                    foreach (var fact in entity.Facts.List)
                     {
-                        RecursiveReferences.Reset();
+                        if (snapshot.Components.Count >= 4096) { snapshot.Truncated = true; break; }
+                        if (fact?.Blueprint != null && fact.Blueprint.IsGameState())
+                            AddHash(snapshot.Components, id + "/fact/" + fact.Blueprint.name
+                                + "#" + fact.UniqueId, fact);
                     }
                 }
-                lines.Sort(StringComparer.Ordinal);
-                const int LinesPerChunk = 200;
-                for (int start = 0; start < lines.Count; start += LinesPerChunk)
+                catch (Exception ex)
                 {
-                    int end = Math.Min(start + LinesPerChunk, lines.Count);
-                    var sb = new StringBuilder(
-                        "[DesyncWatch] standalone scene entity hashes ")
-                        .Append(start + 1).Append('-').Append(end).Append('/').Append(lines.Count)
-                        .Append(':');
-                    for (int i = start; i < end; i++)
-                        sb.Append("\n  ").Append(lines[i]);
-                    MultiplayerStabilityMain.LogNoThrow(sb.ToString());
+                    snapshot.Truncated = true;
+                    if (snapshot.Errors.Count < 8)
+                        snapshot.Errors.Add(id + ": " + ex.GetType().Name);
                 }
-            }
-            catch (Exception ex)
-            {
-                MultiplayerStabilityMain.LogNoThrow(
-                    "[DesyncWatch][ERR] scene entity hash dump: " + ex.Message);
             }
         }
 
@@ -216,8 +200,8 @@ namespace MultiplayerStability
         // diff can therefore narrow a player-bucket fork to dialogue, etudes, inventory, weather, timers,
         // entity parts, or another major subsystem. Inline scalar and collection fields are deliberately
         // not decomposed here, and these standalone hashes do not concatenate into the aggregate Player
-        // hash. Serious-only invocation bounds both work and log volume.
-        private static void DumpPlayerComponentHashes(HashableState data)
+        // hash.
+        private static void CapturePlayer(HashableState data, IncidentSnapshot snapshot)
         {
             try
             {
@@ -225,61 +209,49 @@ namespace MultiplayerStability
                 if (player == null)
                     return;
 
-                var lines = new List<string>(36);
-                AddPlayerComponentHash(lines, "AiCollectedDataStorage", player.AiCollectedDataStorage);
-                AddPlayerComponentHash(lines, "AugmentationsWindowBlocked", player.AugmentationsWindowBlocked);
-                AddPlayerComponentHash(lines, "CannotAccessContracts", player.CannotAccessContracts);
-                AddPlayerComponentHash(lines, "CargoState", player.CargoState);
-                AddPlayerComponentHash(lines, "CharacterInfoWindowBlocked", player.CharacterInfoWindowBlocked);
-                AddPlayerComponentHash(lines, "ColoniesState", player.ColoniesState);
-                AddPlayerComponentHash(lines, "CombatRandomEncounterState", player.CombatRandomEncounterState);
-                AddPlayerComponentHash(lines, "Combativity", player.Combativity);
-                AddPlayerComponentHash(lines, "CompanionStories", player.CompanionStories);
-                AddPlayerComponentHash(lines, "Dialog", player.Dialog);
-                AddPlayerComponentHash(lines, "EtudesSystem", player.EtudesSystem);
-                AddPlayerComponentHash(lines, "Facts", player.Facts);
-                AddPlayerComponentHash(lines, "GlobalMapRandomGenerationState", player.GlobalMapRandomGenerationState);
-                AddPlayerComponentHash(lines, "InventoryWindowBlocked", player.InventoryWindowBlocked);
-                AddPlayerComponentHash(lines, "MinDifficultyController", player.MinDifficultyController);
-                AddPlayerComponentHash(lines, "PSNObjects", player.PSNObjects);
-                AddPlayerComponentHash(lines, "Parts", player.Parts);
-                AddPlayerComponentHash(lines, "PlayerShip", player.PlayerShip);
-                AddPlayerComponentHash(lines, "ProfitFactor", player.ProfitFactor);
-                AddPlayerComponentHash(lines, "QuestBook", player.QuestBook);
-                AddPlayerComponentHash(lines, "Scrap", player.Scrap);
-                AddPlayerComponentHash(lines, "ServiceWindowsBlocked", player.ServiceWindowsBlocked);
-                AddPlayerComponentHash(lines, "SharedStash", player.SharedStash);
-                AddPlayerComponentHash(lines, "SharedVendorTables", player.SharedVendorTables);
-                AddPlayerComponentHash(lines, "StarSystemsState", player.StarSystemsState);
-                AddPlayerComponentHash(lines, "Timers", player.Timers);
-                AddPlayerComponentHash(lines, "TraumasModification", player.TraumasModification);
-                AddPlayerComponentHash(lines, "UISettings", player.UISettings);
-                AddPlayerComponentHash(lines, "UnlockableFlags", player.UnlockableFlags);
-                AddPlayerComponentHash(lines, "VendorsData", player.VendorsData);
-                AddPlayerComponentHash(lines, "WarpTravelState", player.WarpTravelState);
-                AddPlayerComponentHash(lines, "Weather", player.Weather);
-                AddPlayerComponentHash(lines, "Wind", player.Wind);
-
-                lines.Sort(StringComparer.Ordinal);
-                var sb = new StringBuilder(
-                    "[DesyncWatch] standalone Player child hashes (class-valued generated-hash roots; "
-                    + "inline fields not decomposed):");
-                foreach (string line in lines)
-                    sb.Append("\n  ").Append(line);
-                MultiplayerStabilityMain.LogNoThrow(sb.ToString());
+                var lines = snapshot.Player;
+                AddHash(lines, "AiCollectedDataStorage", player.AiCollectedDataStorage);
+                AddHash(lines, "AugmentationsWindowBlocked", player.AugmentationsWindowBlocked);
+                AddHash(lines, "CannotAccessContracts", player.CannotAccessContracts);
+                AddHash(lines, "CargoState", player.CargoState);
+                AddHash(lines, "CharacterInfoWindowBlocked", player.CharacterInfoWindowBlocked);
+                AddHash(lines, "ColoniesState", player.ColoniesState);
+                AddHash(lines, "CombatRandomEncounterState", player.CombatRandomEncounterState);
+                AddHash(lines, "Combativity", player.Combativity);
+                AddHash(lines, "CompanionStories", player.CompanionStories);
+                AddHash(lines, "Dialog", player.Dialog);
+                AddHash(lines, "EtudesSystem", player.EtudesSystem);
+                AddHash(lines, "Facts", player.Facts);
+                AddHash(lines, "GlobalMapRandomGenerationState", player.GlobalMapRandomGenerationState);
+                AddHash(lines, "InventoryWindowBlocked", player.InventoryWindowBlocked);
+                AddHash(lines, "MinDifficultyController", player.MinDifficultyController);
+                AddHash(lines, "PSNObjects", player.PSNObjects);
+                AddHash(lines, "Parts", player.Parts);
+                AddHash(lines, "PlayerShip", player.PlayerShip);
+                AddHash(lines, "ProfitFactor", player.ProfitFactor);
+                AddHash(lines, "QuestBook", player.QuestBook);
+                AddHash(lines, "Scrap", player.Scrap);
+                AddHash(lines, "ServiceWindowsBlocked", player.ServiceWindowsBlocked);
+                AddHash(lines, "SharedStash", player.SharedStash);
+                AddHash(lines, "SharedVendorTables", player.SharedVendorTables);
+                AddHash(lines, "StarSystemsState", player.StarSystemsState);
+                AddHash(lines, "Timers", player.Timers);
+                AddHash(lines, "TraumasModification", player.TraumasModification);
+                AddHash(lines, "UISettings", player.UISettings);
+                AddHash(lines, "UnlockableFlags", player.UnlockableFlags);
+                AddHash(lines, "VendorsData", player.VendorsData);
+                AddHash(lines, "WarpTravelState", player.WarpTravelState);
+                AddHash(lines, "Weather", player.Weather);
+                AddHash(lines, "Wind", player.Wind);
             }
             catch (Exception ex)
             {
-                MultiplayerStabilityMain.LogNoThrow(
-                    "[DesyncWatch][ERR] Player child hash dump: " + ex.Message);
+                snapshot.Errors.Add("player: " + ex.GetType().Name);
             }
-            finally
-            {
-                RecursiveReferences.Reset();
-            }
+            finally { RecursiveReferences.Reset(); }
         }
 
-        private static void AddPlayerComponentHash<T>(List<string> lines, string name, T value)
+        private static void AddHash<T>(List<string> lines, string name, T value)
             where T : class, IHashable
         {
             try
@@ -289,7 +261,7 @@ namespace MultiplayerStability
             }
             catch (Exception ex)
             {
-                lines.Add(name + " = <ERR " + ex.GetType().Name + ": " + ex.Message + ">");
+                lines.Add(name + " = <ERR " + ex.GetType().Name + ">");
             }
             finally
             {
@@ -309,21 +281,9 @@ namespace MultiplayerStability
                     bool transitionAdjacent = InTransitionWindow();
                     MultiplayerStabilityMain.LogNoThrow(
                         "[DesyncWatch] ===== " + m_Kind.ToUpper() + " DESYNC detected @tick "
-                        + meta.Tick + " room=" + meta.RoomId + " players=" + meta.PlayersCount
+                        + meta.Tick + " players=" + meta.PlayersCount
                         + " transitionAdjacent=" + transitionAdjacent + " =====");
-                    DumpRngRing(meta.Tick);
-                    // Per-entity state fingerprints for sceneEntities-bucket desyncs (the RNG ring covers
-                    // randomState). We are called inside HandleDesync's active StateHasherContext, so the
-                    // recursive-reference bookkeeping ClassHasher needs is already live. Serious-only to
-                    // bound the cost (hashing every entity is a one-off hitch on an already-diverged session).
-                    if (m_Kind == "serious")
-                    {
-                        DumpPlayerComponentHashes(data);
-                        DumpSceneEntityHashes(data);
-                        MultiplayerStabilityMain.LogNoThrow(
-                            "[DesyncWatch] Vanilla desync dialog remains authoritative; no diagnostic "
-                            + "attribution suppresses it.");
-                    }
+                    Capture(data, meta, m_Kind, transitionAdjacent);
                 }
                 catch (Exception e)
                 {
@@ -332,20 +292,72 @@ namespace MultiplayerStability
             }
         }
 
-        internal static void ResetRuntimeState(string reason)
+        private static void Capture(HashableState data, DesyncMeta meta, string stage, bool transition)
+        {
+            string room = IncidentReport.RoomTag(meta.RoomId ?? string.Empty);
+            int actor = PhotonManager.Instance.LocalClientId;
+            bool extend = stage == "serious" && s_first != null && s_first.Room == room
+                && s_first.Actor == actor && meta.Tick >= s_first.First.Tick;
+            int from = Math.Max(s_historyStart + 1, meta.Tick - IncidentReport.HistoryTicks + 1);
+            var snapshot = new IncidentSnapshot
+            {
+                Stage = stage, Tick = meta.Tick, Transition = transition,
+                Compatibility = MultiplayerCompatibility.State.ToString(),
+                Events = Events.Capture(from, extend), Streams = Streams.Capture(from, extend)
+            };
+            try
+            {
+                snapshot.Area = Game.Instance.CurrentlyLoadedArea?.AssetGuid;
+                foreach (var peer in Game.Instance.SynchronizedDataController.SynchronizedData.Players)
+                    foreach (var command in peer.Commands)
+                        if (!command.IsEmpty)
+                            snapshot.PeerHashes.Add(peer.Player.Index + ":" + command.stateHash.ToString("X8"));
+            }
+            catch (Exception ex) { snapshot.Errors.Add("context: " + ex.GetType().Name); }
+            CapturePlayer(data, snapshot);
+            try { CaptureEntities(data, snapshot); }
+            catch (Exception ex) { snapshot.Errors.Add("entities: " + ex.GetType().Name); }
+
+            var report = new IncidentReport
+            {
+                Engine = EngineBuildGuard.SupportedVersion, Version = Installation.Version,
+                Module = typeof(DesyncWatch).Module.ModuleVersionId.ToString(),
+                Room = room, Actor = actor, Players = meta.PlayersCount,
+                First = extend ? s_first.First : snapshot, Serious = extend ? snapshot : null
+            };
+            if (!extend)
+                s_file = IncidentWriter.NewName(meta.Tick);
+            s_first = stage == "potential" ? report : null;
+            string directory = System.IO.Path.Combine(Application.persistentDataPath, "MultiplayerStability", "Reports");
+            bool queued = IncidentWriter.Enqueue(directory, s_file, report);
+            MultiplayerStabilityMain.LogNoThrow("[DesyncWatch] " + (queued ? "Queued " : "[ERR] Writer busy; skipped ")
+                + s_file + " stage=" + stage + " actor=" + actor + " firstTick=" + report.First.Tick
+                + " entities=" + snapshot.Entities.Count + " components=" + snapshot.Components.Count
+                + " truncated=" + snapshot.Truncated + " errors=" + snapshot.Errors.Count);
+        }
+
+        internal static void ResetTrace()
         {
             s_hashRingCount = 0;
-            s_rngRingCount = 0;
-            s_uuidRingCount = 0;
+            Streams.Reset();
+            Events.Reset();
+            s_historyStart = int.MinValue;
+            s_first = null;
+            s_file = null;
             s_prevStates = null;
+            s_lastObservedTick = int.MinValue;
+            s_lastMismatchLogTick = -1000000;
+            s_lastTransitionTick = -1000000;
+        }
+
+        internal static void ResetRuntimeState(string reason)
+        {
+            ResetTrace();
             s_hadDesync = false;
             s_rearmReflectionErrorLogged = false;
             s_mismatchObservedThisCheck = false;
             s_comparableHashesThisCheck = false;
             s_consecutiveMatchingChecks = 0;
-            s_lastMismatchLogTick = -1000000;
-            s_lastTransitionTick = -1000000;
-            s_lastObservedTick = int.MinValue;
             // The game can replace the strategy object across network sessions. Force the next simulation
             // tick to resolve the live object; InjectHandler is idempotent if the instance was retained.
             s_strategy = null;
@@ -367,6 +379,11 @@ namespace MultiplayerStability
                 if (s_lastObservedTick != int.MinValue && tick < s_lastObservedTick)
                     ResetRuntimeState("network tick regression " + s_lastObservedTick + " -> " + tick);
                 s_lastObservedTick = tick;
+                if (s_historyStart == int.MinValue)
+                    s_historyStart = tick; // First observed tick can be incomplete.
+                string writeError = IncidentWriter.TakeError();
+                if (writeError != null)
+                    MultiplayerStabilityMain.LogNoThrow("[DesyncWatch][ERR] Local report write: " + writeError);
                 var streams = PFStatefulRandom.Serializable;
                 if (s_prevStates == null || s_prevStates.Length != streams.Length)
                 {
@@ -376,32 +393,19 @@ namespace MultiplayerStability
                 }
                 else
                 {
-                    StringBuilder sb = null;
                     for (int i = 0; i < streams.Length; i++)
                     {
                         var cur = streams[i].State;
                         var prev = s_prevStates[i];
-                        if (cur.x != prev.x || cur.y != prev.y || cur.z != prev.z || cur.w != prev.w)
-                        {
-                            if (sb == null) sb = new StringBuilder();
-                            else sb.Append(',');
-                            sb.Append(streams[i].Name).Append(':')
-                              .Append(cur.x.ToString("X8")).Append('/')
-                              .Append(cur.y.ToString("X8")).Append('/')
-                              .Append(cur.z.ToString("X8")).Append('/')
-                              .Append(cur.w.ToString("X8"));
-                            s_prevStates[i] = cur;
-                        }
-                    }
-                    if (sb != null)
-                    {
-                        int slot = s_rngRingCount++ % RngRingSize;
-                        s_rngRingTick[slot] = tick;
-                        s_rngRingStreams[slot] = sb.ToString();
+                        if (cur.x == prev.x && cur.y == prev.y && cur.z == prev.z && cur.w == prev.w)
+                            continue;
+                        Streams.Record(tick, "rng", streams[i].Name,
+                            cur.x.ToString("X8") + "/" + cur.y.ToString("X8") + "/"
+                            + cur.z.ToString("X8") + "/" + cur.w.ToString("X8"));
+                        s_prevStates[i] = cur;
                     }
                 }
-                // Remember the last tick we were in a transition (loading / fade / cutscene).
-                // InTransitionWindow() also covers the short settle period after an area load.
+
                 if (IsTransitionActive())
                     s_lastTransitionTick = tick;
             }
@@ -453,6 +457,9 @@ namespace MultiplayerStability
                 int slot = s_hashRingCount++ % HashRingSize;
                 s_hashRingTick[slot] = Game.Instance.RealTimeController.CurrentNetworkTick;
                 s_hashRingHash[slot] = hash;
+                int tick = s_hashRingTick[slot];
+                if (NetworkingManager.IsMultiplayer)
+                    Events.Record(tick, "localHash", BucketNames[(tick % 5 + 5) % 5], hash.ToString("X8"));
             }
             catch (Exception)
             {
@@ -686,69 +693,14 @@ namespace MultiplayerStability
                 + "hash checks matched); notifications re-armed.");
         }
 
-        private static void DumpRngRing(int aroundTick)
-        {
-            int n = Math.Min(s_rngRingCount, RngRingSize);
-            if (n == 0)
-            {
-                MultiplayerStabilityMain.LogNoThrow("[DesyncWatch] rng trace: (empty)");
-                return;
-            }
-            var sb = new StringBuilder("[DesyncWatch] rng streams advanced near tick ").Append(aroundTick).Append(':');
-            int emitted = 0;
-            for (int i = Math.Max(0, s_rngRingCount - RngRingSize); i < s_rngRingCount && emitted < 400; i++)
-            {
-                int slot = i % RngRingSize;
-                if (s_rngRingTick[slot] < aroundTick - RngRingSize)
-                    continue;
-                sb.Append("\n  t").Append(s_rngRingTick[slot]).Append(": ").Append(s_rngRingStreams[slot]);
-                emitted++;
-            }
-            MultiplayerStabilityMain.LogNoThrow(sb.ToString());
-            DumpUuidRing(aroundTick);
-        }
-
-        internal static void RecordGlobalUuidDraw(string site)
-            => RecordUuidEvent("draw " + site);
-
-        internal static void RecordFactAttachment(string what)
-            => RecordUuidEvent("fact " + what);
-
-        private static void RecordUuidEvent(string what)
+        internal static void RecordEvent(string kind, string key, string value = "")
         {
             try
             {
-                int slot = s_uuidRingCount++ % UuidRingSize;
-                s_uuidRingTick[slot] = Game.Instance.RealTimeController.CurrentNetworkTick;
-                s_uuidRingWhat[slot] = what;
+                if (NetworkingManager.IsMultiplayer)
+                    Events.Record(Game.Instance.RealTimeController.CurrentNetworkTick, kind, key, value);
             }
-            catch (Exception)
-            {
-            }
-        }
-
-        private static void DumpUuidRing(int aroundTick)
-        {
-            int n = Math.Min(s_uuidRingCount, UuidRingSize);
-            if (n == 0)
-                return;
-            var sb = new StringBuilder(
-                "[DesyncWatch] GlobalUuid draw sites and fact attachments near tick ")
-                .Append(aroundTick).Append(':');
-            // Keep the newest records. The old loop started at the oldest retained slot and stopped after
-            // 700 entries, which discarded the newest 324 precisely when a combat-start buff shower filled
-            // the ring. That hid the decisive tick in the third Lex Imperialis palace fork.
-            int emitted = 0;
-            int first = Math.Max(0, s_uuidRingCount - Math.Min(UuidRingSize, UuidDumpLimit));
-            for (int i = first; i < s_uuidRingCount && emitted < UuidDumpLimit; i++)
-            {
-                int slot = i % UuidRingSize;
-                if (s_uuidRingTick[slot] < aroundTick - RngRingSize)
-                    continue;
-                sb.Append("\n  t").Append(s_uuidRingTick[slot]).Append(": ").Append(s_uuidRingWhat[slot]);
-                emitted++;
-            }
-            MultiplayerStabilityMain.LogNoThrow(sb.ToString());
+            catch (Exception) { }
         }
     }
 
@@ -770,7 +722,7 @@ namespace MultiplayerStability
     }
 
     // Semantic supplement for GlobalUuid attribution: name each freshly attached fact by blueprint and
-    // owner. Raw non-fact callers are recorded by LeakDetector at Rand.Get.
+    // owner. Raw non-fact callers are sampled by LeakDetector at Rand.Get.
     [HarmonyPatch(typeof(EntityFact), nameof(EntityFact.Attach))]
     internal static class EntityFact_Attach_UuidTrace_Patch
     {
@@ -816,7 +768,7 @@ namespace MultiplayerStability
                         ? "@" + ownerEntity.GetType().Name + "#" + (ownerEntity.UniqueId ?? "?")
                         : owner != null ? "@" + owner.GetType().Name : "";
                 }
-                DesyncWatch.RecordFactAttachment((bp != null ? bp.name : "?") + who);
+                DesyncWatch.RecordEvent("fact", (bp != null ? bp.name : "?") + who);
             }
             catch (Exception)
             {

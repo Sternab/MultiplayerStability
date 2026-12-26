@@ -6,6 +6,11 @@
 !/CHANGELOG.md
 !/LICENSE
 !/tests
+!/tools
+/tools/*
+!/tools/compare_reports.py
+!/tools/Package.ps1
+__pycache__/
 !/Build.ps1
 !/Assets
 /Assets/*

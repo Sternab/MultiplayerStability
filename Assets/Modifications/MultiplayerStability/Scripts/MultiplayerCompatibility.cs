@@ -654,7 +654,7 @@ namespace MultiplayerStability
 
             string behavior = state == LatchState.Compatible
                 ? "simulation fixes and custom protocols enabled"
-                : "simulation fixes and custom protocols disabled; vanilla behavior";
+                : "simulation fixes and custom protocols disabled";
             MultiplayerStabilityMain.LogNoThrow(
                 "[Compat] " + state + ": " + detail + " (" + behavior + ").");
         }
@@ -801,6 +801,7 @@ namespace MultiplayerStability
             if (MultiplayerCompatibility.BeginTransferEpoch())
                 return true;
 
+            MultiplayerStabilityMain.LogNoThrow("[Compat][BLOCKED] Save upload refused: compatibility decision not distributed.");
             __result = Task.FromException(
                 new SendMessageFailException(
                     "Multiplayer Stability could not distribute the compatibility decision."));
@@ -822,6 +823,9 @@ namespace MultiplayerStability
             if (MultiplayerCompatibility.ApplyTransferEpoch(saveFromPlayer))
                 return true;
 
+            MultiplayerStabilityMain.LogNoThrow(
+                "[Compat][BLOCKED] Save download refused: missing or invalid decision from actor "
+                + saveFromPlayer.ActorNumber + ". Check both players' [Init] lines and DLL versions.");
             __result = Task.FromException<SaveNetManager.SaveReceiveData>(
                 new SendMessageFailException(
                     "Multiplayer Stability could not validate the save-sender compatibility decision."));

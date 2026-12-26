@@ -2,21 +2,23 @@
 
 Targeted co-op desync fixes and diagnostics for **Warhammer 40,000: Rogue Trader**.
 
-**For Rogue Trader 1.7.2.2442, use Multiplayer Stability 1.1.3.** Update every player together.
-Version 1.1.2 installs no patches on this game build.
+**[Download 1.2.0](https://github.com/Sternab/MultiplayerStability/releases/tag/v1.2.0) for Rogue Trader 1.7.2.2549.**
+Close the game and update every player with the same ZIP. For older builds, use the table below.
 
 | Rogue Trader | Multiplayer Stability |
 |---|---|
+| 1.7.2.2549 | [1.2.0](https://github.com/Sternab/MultiplayerStability/releases/tag/v1.2.0) |
 | 1.7.2.2442 | [1.1.3](https://github.com/Sternab/MultiplayerStability/releases/tag/v1.1.3) |
 | 1.7.1.5 | [1.1.2](https://github.com/Sternab/MultiplayerStability/releases/tag/v1.1.2) |
 | 1.7.1.1 or 1.7.1.2340 | [1.1.1](https://github.com/Sternab/MultiplayerStability/releases/tag/v1.1.1) |
 | 1.7.0.2260 | [1.1.0](https://github.com/Sternab/MultiplayerStability/releases/tag/v1.1.0) |
 | 1.6.1.514 | [1.0.0](https://github.com/Sternab/MultiplayerStability/releases/tag/v1.0.0) |
 
-Version 1.1.3 passed offline build, patch compatibility and package checks. In-game startup
-and multiplayer testing are pending.
+1.2.0 checks the installed DLL against the manifest, adds local incident reports and prevents
+Psychic Bodyglove from triggering on Navigator critical hits against other units. Offline checks
+passed. The new warning UI and multiplayer behavior still need live testing.
 
-## What Changes In 1.1
+## What The Mod Changes
 
 Rogue Trader 1.7 implements many fixes previously supplied by this mod. Those patches have been
 removed, including the custom Steam transfer. Fast save transfer now belongs to the game.
@@ -40,6 +42,10 @@ no longer replaced by the old mod workarounds.
 There are no required mod dependencies. GOG and four-to-six-player sessions remain unverified.
 
 ## Installation
+
+**Updating:** Close Rogue Trader on every machine. If the game reports an installation problem,
+remove just the `Modifications\MultiplayerStability` folder, then reinstall from the fresh ZIP.
+Do not merge it into an old installation. A version shown in the Mods menu only identifies the manifest.
 
 ### ModFinder
 
@@ -87,11 +93,13 @@ Do not mix mod versions in a co-op session.
 
 ## Multiplayer Check
 
-At startup, search `GameLogFull.txt` (see [log location](#troubleshooting-and-reports)) for:
+For 1.2.0, check that `Assemblies` contains both `MultiplayerStability.dll` and
+`MultiplayerStability.InstallCheck.dll`. At startup, search `GameLogFull.txt`
+(see [log location](#troubleshooting-and-reports)) for:
 
 ```text
-[MPStability] [Init] Multiplayer Stability 1.1.3; engine 1.7.2.2442; save transport is native.
-[MPStability] [Init] Patches applied (42 classes).
+[MPStability] [Init] Multiplayer Stability 1.2.0; engine 1.7.2.2549; save transport is native.
+[MPStability] [Init] Patches applied (43 classes).
 ```
 
 Do not continue if the line reports `FAILED`, or if any Multiplayer Stability line contains
@@ -107,8 +115,9 @@ are keyed by sender so vanilla's non-owner and simultaneous save-start behavior 
   protocols;
 - a missing or different build selects vanilla simulation and barrier behavior for compatible
   clients that support this protocol (0.9.0 and later);
-- if a peer advertises Multiplayer Stability but the save-sender decision is missing or invalid, the
-  client refuses the load rather than enter play with a different policy.
+- if a peer advertises Multiplayer Stability but the save-sender decision is missing or invalid,
+  the client refuses the load. A `[Compat][BLOCKED]` line identifies the failed transfer. Check
+  both players' startup logs first. A sampled RNG call is not a connection error.
 
 Look for `[Compat] Compatible` on every peer when testing the fixes. Pre-0.9 builds do not understand
 this decision and remain unsupported in mixed-version sessions. The module ID identifies the
@@ -142,6 +151,16 @@ To find it, press **Win+R**, paste the folder path below, and press Enter:
 
 `%USERPROFILE%\AppData\LocalLow\Owlcat Games\Warhammer 40000 Rogue Trader`
 
+**Desyncs:** Collect the matching `mps-*.json` from each player as well. The last 12 incidents
+are kept locally in:
+
+`%USERPROFILE%\AppData\LocalLow\Owlcat Games\Warhammer 40000 Rogue Trader\MultiplayerStability\Reports`
+
+Use the filename printed by `[DesyncWatch]`. A serious mismatch updates the first report, so
+collect it after the warning. Lobby, connection and installation failures may have no JSON report.
+These files contain simulation identifiers and event traces. Review them before sharing privately.
+The mod does not upload the files or change Owlcat's own statistics setting.
+
 Report problems through [GitHub Issues](https://github.com/Sternab/MultiplayerStability/issues).
 For desyncs, freezes, or transfer failures:
 
@@ -159,6 +178,20 @@ without errors.
 After a Rogue Trader update, treat the mod as unverified until its Harmony targets and reflected
 members have been reviewed against the new build.
 
+### Comparing Reports
+
+The optional [comparison tool](tools/compare_reports.py) uses Python 3.9+ with no dependencies.
+Run it from the repository, not the game's Mods menu. Give it one file per player:
+
+```powershell
+python tools/compare_reports.py host.json client.json
+python tools/compare_reports.py --tick 5146546 host.txt client.txt third.txt
+```
+
+The second command is for older full logs with both RNG and UUID traces. Use the potential
+mismatch tick. Do not mix text logs with JSON. The tool identifies the earliest difference it
+can observe in shared history. It cannot prove the initiating call or recover missing records.
+
 ## Uninstalling
 
 The mod adds no save-required content or blueprints. Disable or remove it on every machine before
@@ -174,23 +207,23 @@ Unity editor references:
 .\Build.ps1 -GameRoot "PATH_TO_ROGUE_TRADER" -UnityEditor "PATH_TO_UNITY_6000.0.64f1"
 ```
 
-It writes the DLL and symbols to ignored `artifacts/`. It does not package assets, install anything,
-or publish. It refuses an unreviewed `Code.dll`.
-
-For a complete Unity package, use a **separate project** extracted from the target build's
-`Modding/WhRtModificationTemplate.tar`, copy this repository's mod directory into it, and run
-`Assets > Modification Tools > Build`. Do not overwrite another mod project's editor references.
-Include `Blueprints/README.txt` in the package because installers may discard an empty directory.
-
-The offline target test accepts a local dnSpy/dnlib installation:
+The build produces both DLLs and their symbols in ignored `artifacts/`. It checks the asset,
+both assembly versions and the engine hash. It does not install, launch or publish anything.
+Use PowerShell 7 for the offline checks and the code-only package:
 
 ```powershell
-.\tests\Verify-Compatibility.ps1 -Managed "GAME\WH40KRT_Data\Managed" -ModDll ".\artifacts\MultiplayerStability.dll" -Dnlib "PATH_TO_DNLIB.dll"
+pwsh -File tests/Verify-Compatibility.ps1 -Managed "GAME\WH40KRT_Data\Managed" -ModDll "artifacts\MultiplayerStability.dll" -Dnlib "PATH_TO_DNLIB.dll"
+pwsh -File tests/Verify-Installation.ps1
+pwsh -File tests/Verify-Diagnostics.ps1
+pwsh -File tests/Verify-PsychicBodyglove.ps1
+python -B -m unittest discover -s tests
+pwsh -File tools/Package.ps1 -BaseArchive "PATH_TO_ORIGINAL_1.1.3_RELEASE_ZIP"
 ```
 
-The test reads metadata only. It checks patch bindings, critical fields, IL match counts, and engine
-member references. In-game startup and paired multiplayer testing are separate requirements.
-No game assemblies or decompiled code belong in this repository.
+The package script reuses five unchanged files from the verified 1.1.3 release, never the old DLL.
+It refuses to overwrite an existing ZIP. The template's normal Unity build alone does not create
+the independent install checker. Use a separate template project for future asset changes.
+Do not include game assemblies, decompiled code or player captures in this repository.
 
 ## Credits
 

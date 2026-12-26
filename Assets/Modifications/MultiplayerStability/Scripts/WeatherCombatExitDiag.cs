@@ -116,6 +116,7 @@ namespace MultiplayerStability
                 }
                 catch (Exception) { sb.Append(" currentEffect=?"); }
                 sb.Append(" Weather=").Append(Fingerprint(PFStatefulRandom.Weather));
+                DesyncWatch.RecordEvent("weather", phase, sb.ToString());
                 MultiplayerStabilityMain.LogNoThrow(sb.ToString());
             }
             catch (Exception)
@@ -248,14 +249,16 @@ namespace MultiplayerStability
                     else if (ReferenceEquals(data, Game.Instance.Player.Wind)) role = "wind";
                 }
                 catch (Exception) { }
-                MultiplayerStabilityMain.LogNoThrow("[WeatherDiag] SetNewInclemency ctrl=" + role
+                string message = "[WeatherDiag] SetNewInclemency ctrl=" + role
                     + " inclemency=" + (__args != null && __args.Length > 0 && __args[0] != null ? __args[0].ToString() : "?")
                     + " instantly=" + (__args != null && __args.Length > 1 ? __args[1] : "?")
                     + " changeSpeed=" + (__args != null && __args.Length > 2
                         ? (__args[2]?.ToString() ?? "null") : "?")
                     + " tick=" + Game.Instance.RealTimeController.CurrentNetworkTick
                     + " Weather=" + __state + "->" + WeatherCombatExitDiag.Fingerprint(PFStatefulRandom.Weather)
-                    + " outcome=" + (__exception == null ? "ok" : __exception.GetType().Name));
+                    + " outcome=" + (__exception == null ? "ok" : __exception.GetType().Name);
+                DesyncWatch.RecordEvent("inclemency", role, message);
+                MultiplayerStabilityMain.LogNoThrow(message);
             }
             catch (Exception)
             {

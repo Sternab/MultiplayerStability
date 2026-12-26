@@ -3,6 +3,21 @@
 This file records public milestones. Point releases that only corrected builds, diagnostics, or
 documentation are grouped with the behavior they support.
 
+## 1.2.0 (2026-12-26)
+
+- Checks the manifest against the compiled DLL at startup. An independent checker can warn
+  about an old or missing main DLL. Close Rogue Trader before updating.
+- Distinguishes a refused save transfer from a compatible fallback to vanilla behavior.
+- Saves the first desync snapshot locally. A serious mismatch adds later events and component
+  fingerprints to the same file. Repeated events are counted without losing their order.
+- Limits RNG caller sampling and keeps the most recent 12 reports. A separate offline tool
+  compares reports or legacy full logs from the same incident.
+- Prevents a Navigator ability critical hit on another unit from consuming the wearer's
+  Psychic Bodyglove protection in compatible co-op sessions. Addresses the repeated buff
+  applications reported in [#3](https://github.com/Sternab/MultiplayerStability/issues/3).
+  Multiplayer confirmation is pending.
+- Targets Rogue Trader 1.7.2.2549. No network protocol changes.
+
 ## 1.1.3 (2026-12-17)
 
 - Adds support for Rogue Trader 1.7.2.2442. Version 1.1.2 installs no patches on this

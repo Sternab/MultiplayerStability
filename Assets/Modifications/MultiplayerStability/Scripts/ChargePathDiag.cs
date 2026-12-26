@@ -5,8 +5,9 @@
 // In Rogue Trader 1.7, TurnBasedPathfindingService.FindPathChargeTB_Blocking still tries
 // FindFullCachedPath, then FindPartialCachedPath, then ComputeAndCachePath. The partial lookup matches on
 // caster, origin, and ignoreBlockers, but not destination or target identity. It then finds the destination
-// as a node index inside a cached path and cuts there. Local aiming previews feed the same cache, so a path
-// created under different target occupancy can end at the target's occupied node on one peer. Charge
+// as a node index inside a cached path and cuts there. 1.7 separates preview and simulation queues
+// by IsSimulationTick. Reuse within either queue is still target-blind; the historical cross-peer
+// failure is not proven on this build. Charge
 // delivery's MoveAlongPath then writes context.Caster.Position = lastNode.Vector3Position.
 // The reviewed Dark Heresy implementation removed the partial lookup and
 // requires target identity on full-cache hits
@@ -133,6 +134,8 @@ namespace MultiplayerStability
                 {
                     if (!NetworkingManager.IsMultiplayer)
                         return;
+                    if (Game.Instance.RealTimeController.IsSimulationTick)
+                        DesyncWatch.RecordEvent("chargePath", s_lastSource);
                     bool invariantViolation =
                         MultiplayerCompatibility.SimulationFixesEnabled
                         && string.Equals(s_lastSource, "partial-cache", StringComparison.Ordinal);

@@ -1,14 +1,15 @@
 param(
     [Parameter(Mandatory=$true)][string]$GameRoot,
     [Parameter(Mandatory=$true)][string]$UnityEditor,
-    [string]$Output = (Join-Path $PSScriptRoot 'artifacts')
+    [string]$Output
 )
 $ErrorActionPreference = 'Stop'
+if (!$Output) { $Output = Join-Path $PSScriptRoot 'artifacts' }
 $managed = Join-Path $GameRoot 'WH40KRT_Data\Managed'
 $compiler = Join-Path $UnityEditor 'Editor\Data\DotNetSdkRoslyn\csc.dll'
 $code = Join-Path $managed 'Code.dll'
-if ((Get-FileHash -LiteralPath $code -Algorithm SHA256).Hash -ne 'FF4DF01A58BE78BD8D4429D78F13F43EC95273B9ABE0C48947FEC60D2D629480') {
-    throw 'This source targets the reviewed 1.7.2.2442 Code.dll. Review a different build before compiling.'
+if ((Get-FileHash -LiteralPath $code -Algorithm SHA256).Hash -ne 'F6F308554EB5001E16602CF327D95021C007636CA775AA0B5A78F6EA6FB09CFC') {
+    throw 'This source targets the reviewed 1.7.2.2549 Code.dll. Review a different build before compiling.'
 }
 if (!(Test-Path -LiteralPath $compiler)) { throw "Compiler not found: $compiler" }
 $null = New-Item -ItemType Directory -Path $Output -Force
@@ -25,5 +26,26 @@ $response | Set-Content -LiteralPath $rsp -Encoding utf8
 & dotnet $compiler "@$rsp"
 if ($LASTEXITCODE -ne 0) { throw "Compilation failed: $LASTEXITCODE" }
 Get-FileHash -LiteralPath (Join-Path $outputPath 'MultiplayerStability.dll') -Algorithm SHA256
+
+# Build a separate entry point so an overwritten manifest plus an old DLL is diagnosable.
+$watch = Join-Path $outputPath 'MultiplayerStability.InstallCheck.dll'
+$watchRsp = Join-Path $outputPath 'install-check.rsp'
+$watchArgs = $response | Where-Object { $_ -notmatch '^/out:|\.cs"$' }
+$watchArgs += '/define:INSTALL_WATCH'
+$watchArgs += '/out:"' + $watch + '"'
+$watchArgs += '"' + (Join-Path $sources[0].DirectoryName 'Installation.cs') + '"'
+$watchArgs | Set-Content -LiteralPath $watchRsp -Encoding utf8
+& dotnet $compiler "@$watchRsp"
+if ($LASTEXITCODE -ne 0) { throw "Install checker compilation failed: $LASTEXITCODE" }
+Get-FileHash -LiteralPath $watch -Algorithm SHA256
+
+$asset = Join-Path $PSScriptRoot 'Assets/Modifications/MultiplayerStability/MultiplayerStability.asset'
+$versionLine = Select-String -LiteralPath $asset -Pattern '^    Version: (\d+\.\d+\.\d+)$'
+if (@($versionLine).Count -ne 1) { throw "Expected one three-part manifest version" }
+$expected = $versionLine.Matches[0].Groups[1].Value + '.0'
+foreach ($file in @($watch, (Join-Path $outputPath 'MultiplayerStability.dll'))) {
+    $version = [System.Reflection.AssemblyName]::GetAssemblyName($file).Version.ToString()
+    if ($version -ne $expected) { throw "$file version $version does not match $expected" }
+}
 
 # This builds code only. It does not modify an editor, install a mod, package assets, or publish.

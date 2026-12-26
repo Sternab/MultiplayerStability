@@ -371,12 +371,22 @@ namespace MultiplayerStability
     [HarmonyPatch(typeof(SaveNetManager), nameof(SaveNetManager.UploadSave))]
     internal static class SaveNetManager_UploadSave_ResetSeq_Patch
     {
-        private static void Prefix() => SequencedLocks.ResetBaseline("save upload");
+        private static void Prefix()
+        {
+            SequencedLocks.ResetBaseline("save upload");
+            try { DesyncWatch.ResetTrace(); }
+            catch (Exception) { } // Diagnostic reset must not block a save.
+        }
     }
 
     [HarmonyPatch(typeof(SaveNetManager), nameof(SaveNetManager.DownloadSave))]
     internal static class SaveNetManager_DownloadSave_ResetSeq_Patch
     {
-        private static void Prefix() => SequencedLocks.ResetBaseline("save download");
+        private static void Prefix()
+        {
+            SequencedLocks.ResetBaseline("save download");
+            try { DesyncWatch.ResetTrace(); }
+            catch (Exception) { } // Diagnostic reset must not block a save.
+        }
     }
 }

@@ -2,12 +2,43 @@
 
 ## Status
 
-1.1.3 targets the Code.dll from public Rogue Trader **1.7.2.2442**. Compilation, static compatibility
-checks and package verification passed. No game was launched for this release. Startup and paired
-multiplayer validation are pending. The 1.1.0 startup result below applies only to 1.7.0.2260.
+1.2.0 targets Rogue Trader **1.7.2.2549**. The 16 active
+components span 21 C# files including startup, installation and reporting code. Component
+IDs below remain stable for comparison with 1.0.0.
 
-The release contains **15 retained components across 17 C# files**, including the entry point and
-engine-build guard. Historical component IDs below remain stable for comparison with 1.0.0.
+## Installation and diagnostics
+
+The main entry point checks its assembly version and the engine module before initializing
+Harmony. Owlcat loads assemblies before calling individual mod entry points. A second
+assembly built from Installation.cs with INSTALL_WATCH checks for an absent or unversioned
+main DLL. It has no dependency on the main DLL and schedules a dismissible message on
+Unity's canvas callback. It cannot prevent a legacy DLL from running, guarantee a warning
+if neither new file is installed, or recover from an assembly loader failure.
+
+DesyncWatch freezes the latest 600 ticks at the first potential mismatch. Two independent
+rings hold up to 4,096 RNG state changes and 8,192 event runs. Adjacent repetitions retain
+their count. A partial oldest tick is excluded from comparison. On save transfer, room leave
+or tick regression, the mod clears the histories. A later serious warning adds only new
+history and a second state snapshot to that incident. A serious report without its first
+snapshot is marked as such.
+
+The main thread records observed serialized draws by tick and stream, distinguishing draws
+outside simulation. Stack sampling is limited to four streams per tick per phase, reserving
+capacity for GlobalUuid. Samples do not account for every caller. Worker draws, inlined
+calls and diverted RNG are not counted. The event trace also records first fact attachments,
+combat weather, charge paths, paused rotations and Tactician momentum within diagnostic limits.
+Local hash ticks are not sender ticks. The bucket heuristic never controls gameplay.
+
+Each snapshot includes standalone player child hashes and up to 2,048 entity hashes.
+At escalation the mod also records up to 4,096 individual part and fact hashes. Missing
+or truncated detail does not prove an entity or component was absent. These fingerprints
+do not reconstruct the full state hash. Hashing runs on the game thread at detection, not
+continuously. Measure the cost on busy maps before public release.
+
+Only detached records go to the bounded background writer. A temporary file is replaced
+on escalation. Only the last 12 matching report files are kept. The report uses a room
+fingerprint rather than the lobby code. Treat local traces as private. Short-lived processes,
+writer errors or queue pressure can leave incomplete evidence. No extra network traffic.
 
 ## Safety Rules
 
@@ -33,7 +64,7 @@ selects Steam or Photon independently.
 | C08 | DeterministicSleep | Distance policy for combat-relevant units, cutscene/starship holds, corpse reveal, and fade-wake cancellation remain. Ambient predicate updated to the 1.7 deterministic frustum and combat exception. |
 | C09 | FogGateFix | Seven method sites, one getter each. The previous two movement reads now live separately in TickMovement and CurrentMaxSpeed. |
 | C10 | DashDeliveryFix | Endpoint delivery and UniqueId ordering retained. Exact new HandleNecessaryTargets signature includes isMoving. |
-| C12 | LeakDetector | Logs candidate out-of-tick hashed draws and tracks in-tick UUID callers. Native weather effects are no longer an activation test. |
+| C12 | LeakDetector | Main-thread draw counts and sampled call sites in multiplayer. No changes to RNG behavior. |
 | C14 | LocalTimeScaleFix | Only the fog-dependent AI fast-forward patch remains. Local pause-bind slow motion is fixed natively. |
 | C20 | WeatherCombatExitDiag | The profile-override-dependent simulation decision remains; diagnostic only. |
 | C21 | TrapPauseDiag | Keyed pause-episode breadcrumbs and exception logging only. Native IK null checks replace our containment. |
@@ -42,9 +73,28 @@ selects Steam or Photon independently.
 | C27 | PauseConsensusFix | Existing loading guard and transfer-epoch roster retained. Native code adds a loading-screen guard but still derives the ready mask from local ActivePlayers. |
 | C28 | DialogAnswerCommandFix | Existing offered-answer/cue-occurrence policy retained; native command-side drop guards remain. |
 | C29 | UiLifecycleGuards | Only the experience display's disposed-unit guard remains. Other captured paths are repaired natively. |
+| C34 | PsychicBodygloveFix | Restricts the armour's fake-critical callback to hits on the wearer. |
 
 The older paired captures establish the defect mechanisms and prior mitigations. They do not
 validate these patches against new content, changed surrounding code, or the new transfer stack.
+
+### Psychic Bodyglove
+
+In [issue #3](https://github.com/Sternab/MultiplayerStability/issues/3), the first divergent
+ticks were 3914103 and 4033354. The host attached `PsychicBodyglove_CountBuff` to Cassia
+seven and five times respectively. Both clients attached it once per incident. Those extra
+attachments account for the 96 and 64 extra GlobalUuid draws. The traces do not establish
+why callback counts differed. The separate 21:29 mismatch did not have this signature.
+
+`AbilityCriticalHit` raises `IFakeCriticalHandler` on the attacker. Global subscribers also
+receive it. Unlike a target-side attack rule, `WarhammerWeaponHitTriggerTarget.HandleFakeCritical`
+does not check that the wearer was hit. The bodyglove effect applies a counter to its caster
+which removes the protection. C34 skips only this effect's callback when the target is
+another unit. It leaves incoming hits, damage nullification and other equipment alone.
+
+Test from a pre-combat save with the armour equipped. Use Lidless Stare against multiple
+enemies and check for the first `[BodygloveFix]` skip. Confirm the next incoming critical
+hit still consumes protection normally. A cast without a critical hit need not log a skip.
 
 ### Charge Regression Boundary
 
@@ -114,6 +164,19 @@ These findings justify retiring the two narrow workarounds. They are not a full 
 achievement or Proving Ground interaction. No proprietary blueprint exports are included here.
 
 ## Validation
+
+### 1.2.0 offline checks
+
+Compared with 1.7.2.2442, the normalized Code.dll decompile has 39 changed files and one
+addition. Changes in Game and TurnController do not touch the patched methods. Both
+critical-hit handlers are unchanged. The installed blueprint pack still links the effect's
+target trigger to the counter and the counter's removal action to the effect.
+
+Recheck the two assembly versions, entry points, 43 Harmony classes and 49 target bindings.
+Run the PowerShell and comparator tests in README. On the archived three-peer
+0.9.7 incident at tick 5146546 the comparator identified GlobalUuid at 5146543, with
+608/592/592 draws and 16/15/15 Proving Ground buff records on Abelard. This tests the
+legacy reader, not current game behavior. In-game startup, UI and paired validation are pending.
 
 ### 1.1.3 on Rogue Trader 1.7.2.2442
 
@@ -200,10 +263,10 @@ path, so that comparison is not a byte-reproducibility guarantee across output l
 
 ## Build And Publication
 
-The runtime guard checks Code.dll module ID `403eec2d-f455-4166-b0ce-fe546f0594a2`.
+The runtime guard checks Code.dll module ID `fbec8826-6309-47cd-b032-e97bcf69ae4a`.
 The build script additionally checks SHA-256
-`FF4DF01A58BE78BD8D4429D78F13F43EC95273B9ABE0C48947FEC60D2D629480`.
+`F6F308554EB5001E16602CF327D95021C007636CA775AA0B5A78F6EA6FB09CFC`.
 
-These identify the reviewed 1.7.2.2442 module, not every future 1.7 update. Compare new assemblies and
+These identify the reviewed 1.7.2.2549 module, not every future 1.7 update. Compare new assemblies and
 rerun tests before changing the guard. No script in this repository pushes, tags, uploads, or creates
 a release.

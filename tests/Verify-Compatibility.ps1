@@ -11,9 +11,19 @@ $modules = @('Code', 'RogueTrader.GameCore', 'StatefulRandom') | ForEach-Object 
     [dnlib.DotNet.ModuleDefMD]::Load((Join-Path $Managed ($_ + '.dll')), $context)
 }
 $mod = [dnlib.DotNet.ModuleDefMD]::Load((Resolve-Path $ModDll).Path, $context)
+$watchPath = Join-Path (Split-Path (Resolve-Path $ModDll).Path) 'MultiplayerStability.InstallCheck.dll'
+$watch = [dnlib.DotNet.ModuleDefMD]::Load($watchPath, $context)
+foreach ($dll in @($mod, $watch)) {
+    if ($dll.Assembly.Version.ToString() -ne '1.2.0.0') { throw "Wrong version: $($dll.Assembly.FullName)" }
+    $entries = @($dll.GetTypes().Methods | Where-Object {
+        $_.CustomAttributes.AttributeType.FullName -contains 'Kingmaker.Modding.OwlcatModificationEnterPointAttribute'
+    })
+    if ($entries.Count -ne 1) { throw "Expected one Owlcat entry point: $($dll.Assembly.FullName)" }
+}
+if ($watch.GetAssemblyRefs().Name -contains 'MultiplayerStability') { throw 'Checker depends on main DLL' }
 $types = @{}
 foreach ($module in $modules) { foreach ($type in $module.GetTypes()) { $types[$type.FullName] = $type } }
-if ($modules[0].Mvid.ToString() -ne '403eec2d-f455-4166-b0ce-fe546f0594a2') {
+if ($modules[0].Mvid.ToString() -ne 'fbec8826-6309-47cd-b032-e97bcf69ae4a') {
     throw 'Unreviewed Code.dll. Review targets and the runtime build guard before changing this assertion.'
 }
 $guard = $mod.GetTypes() | Where-Object FullName -eq 'MultiplayerStability.EngineBuildGuard'
@@ -94,12 +104,12 @@ foreach ($patch in $mod.GetTypes()) {
     }
     Write-Output "TARGET OK $($patch.FullName): $($resolved.Count)"
 }
-if ($classes -ne 42 -or $targets -ne 48) { throw "Unexpected patch inventory: $classes classes / $targets targets" }
+if ($classes -ne 43 -or $targets -ne 49) { throw "Unexpected patch inventory: $classes classes / $targets targets" }
 $null = Find-Method 'Kingmaker.Utility.StatefulRandom.Rand' 'Get' @()
 $null = Find-Method 'Kingmaker.Networking.BaseDesyncDetectionStrategy' 'set_WasDesync' @('System.Boolean')
 
 $refs = 0
-foreach ($reference in $mod.GetMemberRefs()) {
+foreach ($reference in @($mod.GetMemberRefs()) + @($watch.GetMemberRefs())) {
     if ($reference.DeclaringType.DefinitionAssembly.Name -notin @('Code','RogueTrader.GameCore','StatefulRandom','Kingmaker.Utility.Random')) { continue }
     $refs++
     if (!$reference.Resolve()) { throw "Unresolved engine member: $($reference.FullName)" }
@@ -122,5 +132,6 @@ foreach ($spec in @(
     if (!($types[$spec[0]].Fields | Where-Object { [string]$_.Name -eq $spec[1] })) { throw "Missing reflected field: $spec" }
 }
 Write-Output "PASS: $classes patch classes, $targets target bindings, 8 transpiler patterns, $refs engine member references; manual RNG hook and diagnostic fields resolved. No engine code executed."
+$watch.Dispose()
 $mod.Dispose()
 foreach ($module in $modules) { $module.Dispose() }

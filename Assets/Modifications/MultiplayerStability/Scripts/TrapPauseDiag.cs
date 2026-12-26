@@ -54,6 +54,7 @@ namespace MultiplayerStability
                     s_seqTick = tick;
                 }
                 string unit = SafeName(__instance);
+                DesyncWatch.RecordEvent("pausedRotate", unit);
                 int seq;
                 s_perTickSeq.TryGetValue(unit, out seq);
                 s_perTickSeq[unit] = seq + 1;

@@ -98,6 +98,8 @@ namespace MultiplayerStability
             {
                 int? after = ReadExistingRemainder(__instance);
                 s_records++;
+                DesyncWatch.RecordEvent("momentum", __state.Owner,
+                    evt.ResultDeltaValue + ":" + Format(__state.Before) + "->" + Format(after));
                 MultiplayerStabilityMain.LogNoThrow(
                     "[TacticianDiag] momentum tick=" + __state.Tick
                     + " owner=" + __state.Owner
