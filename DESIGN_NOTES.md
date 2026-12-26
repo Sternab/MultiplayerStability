@@ -2,8 +2,8 @@
 
 ## Status
 
-1.2.0 targets Rogue Trader **1.7.2.2549**. The 16 active
-components span 21 C# files including startup, installation and reporting code. Component
+1.2.1 targets Rogue Trader **1.7.2.2549**. The 17 active
+components span 22 C# files including startup, installation and reporting code. Component
 IDs below remain stable for comparison with 1.0.0.
 
 ## Installation and diagnostics
@@ -74,6 +74,7 @@ selects Steam or Photon independently.
 | C28 | DialogAnswerCommandFix | Existing offered-answer/cue-occurrence policy retained; native command-side drop guards remain. |
 | C29 | UiLifecycleGuards | Only the experience display's disposed-unit guard remains. Other captured paths are repaired natively. |
 | C34 | PsychicBodygloveFix | Restricts the armour's fake-critical callback to hits on the wearer. |
+| C35 | KelermorphWeaponFix | Isolates the boss's equipment notifications and refreshes its three pistol groups before AI selection. |
 
 The older paired captures establish the defect mechanisms and prior mitigations. They do not
 validate these patches against new content, changed surrounding code, or the new transfer stack.
@@ -95,6 +96,27 @@ another unit. It leaves incoming hits, damage nullification and other equipment 
 Test from a pre-combat save with the armour equipped. Use Lidless Stare against multiple
 enemies and check for the first `[BodygloveFix]` skip. Confirm the next incoming critical
 hit still consumes protection normally. A cast without a critical hit need not log a skip.
+
+### Kelermorph pistols
+
+At 21:29 in issue #3, all three peers fired Dead Shot at Kibellah. Only the host logged
+ten duplicate AdditionalLimbs cooldowns. The first mismatch was at tick 3927117. After
+reloading, the host fired Suppressor and Liberator while both clients ended the turn.
+The first recorded RNG difference came later, at 3927165.
+
+The host built a preview with weapons at 3927088. Weapon rebuild notifications reach
+unrelated paired-weapon owners, but the logs do not identify every refresh. The three
+burst abilities start with the same primary and secondary groups. The native paired-weapon
+refresh separates them by slot and appends AdditionalLimbs every time. Filtering events
+or removing duplicates alone cannot guarantee that the first refresh happened.
+
+C35 is limited to the live Kelermorph Avenger boss in exact-build co-op. All three hooks
+must install. It rejects foreign weapon rebuilds, runs the active Two Weapon Fighting
+component's own group refresh before AI selection and removes only duplicate AdditionalLimbs
+entries. It never clears cooldowns or chooses an attack. The first refresh logs
+`[KelermorphFix]`. Test from before the fight with one player inspecting a character.
+Compare the boss's attacks across peers, including after a reload. Ammo, action points
+and available targets still determine which attacks the AI uses.
 
 ### Charge Regression Boundary
 
@@ -165,6 +187,13 @@ achievement or Proving Ground interaction. No proprietary blueprint exports are 
 
 ## Validation
 
+### 1.2.1 offline checks
+
+46 Harmony classes, 52 target bindings, eight transpiler patterns and 196 engine references
+resolved. The compatibility test also checks that the equipment callback only forwards
+to the group refresh. The isolated cooldown test exercised all six firing orders with
+repeated updates and existing duplicate entries. This does not test a live AI turn.
+
 ### 1.2.0 offline checks
 
 Compared with 1.7.2.2442, the normalized Code.dll decompile has 39 changed files and one
@@ -172,8 +201,8 @@ addition. Changes in Game and TurnController do not touch the patched methods. B
 critical-hit handlers are unchanged. The installed blueprint pack still links the effect's
 target trigger to the counter and the counter's removal action to the effect.
 
-Recheck the two assembly versions, entry points, 43 Harmony classes and 49 target bindings.
-Run the PowerShell and comparator tests in README. On the archived three-peer
+The offline checks covered both assembly versions, entry points, 43 Harmony classes and
+49 target bindings. On the archived three-peer
 0.9.7 incident at tick 5146546 the comparator identified GlobalUuid at 5146543, with
 608/592/592 draws and 16/15/15 Proving Ground buff records on Abelard. This tests the
 legacy reader, not current game behavior. In-game startup, UI and paired validation are pending.

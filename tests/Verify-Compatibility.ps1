@@ -14,7 +14,7 @@ $mod = [dnlib.DotNet.ModuleDefMD]::Load((Resolve-Path $ModDll).Path, $context)
 $watchPath = Join-Path (Split-Path (Resolve-Path $ModDll).Path) 'MultiplayerStability.InstallCheck.dll'
 $watch = [dnlib.DotNet.ModuleDefMD]::Load($watchPath, $context)
 foreach ($dll in @($mod, $watch)) {
-    if ($dll.Assembly.Version.ToString() -ne '1.2.0.0') { throw "Wrong version: $($dll.Assembly.FullName)" }
+    if ($dll.Assembly.Version.ToString() -ne '1.2.1.0') { throw "Wrong version: $($dll.Assembly.FullName)" }
     $entries = @($dll.GetTypes().Methods | Where-Object {
         $_.CustomAttributes.AttributeType.FullName -contains 'Kingmaker.Modding.OwlcatModificationEnterPointAttribute'
     })
@@ -104,7 +104,17 @@ foreach ($patch in $mod.GetTypes()) {
     }
     Write-Output "TARGET OK $($patch.FullName): $($resolved.Count)"
 }
-if ($classes -ne 43 -or $targets -ne 49) { throw "Unexpected patch inventory: $classes classes / $targets targets" }
+if ($classes -ne 46 -or $targets -ne 52) { throw "Unexpected patch inventory: $classes classes / $targets targets" }
+# The boss refresh uses this public callback locally. It must remain a direct
+# forwarder, not switch the active weapon set or send an equipment notification.
+$feature = 'Kingmaker.UnitLogic.FactLogic.EnableAttackWithPairedWeapon'
+$refresh = Find-Method $feature 'HandleUnitChangeActiveEquipmentSet' @()
+$ops = @($refresh.Body.Instructions | Where-Object { $_.OpCode.Name -ne 'nop' })
+if (($ops.OpCode.Name -join ',') -ne 'ldarg.0,call,ret' -or
+    $ops[1].Operand.Name -ne 'UpdateAbilityWeaponGroups' -or
+    $ops[1].Operand.DeclaringType.FullName -ne $feature) {
+    throw 'Unexpected paired-weapon refresh callback. Review before using it from the AI hook.'
+}
 $null = Find-Method 'Kingmaker.Utility.StatefulRandom.Rand' 'Get' @()
 $null = Find-Method 'Kingmaker.Networking.BaseDesyncDetectionStrategy' 'set_WasDesync' @('System.Boolean')
 

@@ -2,21 +2,21 @@
 
 Targeted co-op desync fixes and diagnostics for **Warhammer 40,000: Rogue Trader**.
 
-**[Download 1.2.0](https://github.com/Sternab/MultiplayerStability/releases/tag/v1.2.0) for Rogue Trader 1.7.2.2549.**
+**[Download 1.2.1](https://github.com/Sternab/MultiplayerStability/releases/tag/v1.2.1) for Rogue Trader 1.7.2.2549.**
 Close the game and update every player with the same ZIP. For older builds, use the table below.
 
 | Rogue Trader | Multiplayer Stability |
 |---|---|
-| 1.7.2.2549 | [1.2.0](https://github.com/Sternab/MultiplayerStability/releases/tag/v1.2.0) |
+| 1.7.2.2549 | [1.2.1](https://github.com/Sternab/MultiplayerStability/releases/tag/v1.2.1) |
 | 1.7.2.2442 | [1.1.3](https://github.com/Sternab/MultiplayerStability/releases/tag/v1.1.3) |
 | 1.7.1.5 | [1.1.2](https://github.com/Sternab/MultiplayerStability/releases/tag/v1.1.2) |
 | 1.7.1.1 or 1.7.1.2340 | [1.1.1](https://github.com/Sternab/MultiplayerStability/releases/tag/v1.1.1) |
 | 1.7.0.2260 | [1.1.0](https://github.com/Sternab/MultiplayerStability/releases/tag/v1.1.0) |
 | 1.6.1.514 | [1.0.0](https://github.com/Sternab/MultiplayerStability/releases/tag/v1.0.0) |
 
-1.2.0 checks the installed DLL against the manifest, adds local incident reports and prevents
-Psychic Bodyglove from triggering on Navigator critical hits against other units. Offline checks
-passed. The new warning UI and multiplayer behavior still need live testing.
+1.2.1 targets a co-op desync in the Void Shadows Kelermorph fight. Each pistol keeps
+its own cooldown. The fix passed offline tests in all six firing orders. Live co-op
+confirmation is pending.
 
 ## What The Mod Changes
 
@@ -93,13 +93,13 @@ Do not mix mod versions in a co-op session.
 
 ## Multiplayer Check
 
-For 1.2.0, check that `Assemblies` contains both `MultiplayerStability.dll` and
+For 1.2.1, check that `Assemblies` contains both `MultiplayerStability.dll` and
 `MultiplayerStability.InstallCheck.dll`. At startup, search `GameLogFull.txt`
 (see [log location](#troubleshooting-and-reports)) for:
 
 ```text
-[MPStability] [Init] Multiplayer Stability 1.2.0; engine 1.7.2.2549; save transport is native.
-[MPStability] [Init] Patches applied (43 classes).
+[MPStability] [Init] Multiplayer Stability 1.2.1; engine 1.7.2.2549; save transport is native.
+[MPStability] [Init] Patches applied (46 classes).
 ```
 
 Do not continue if the line reports `FAILED`, or if any Multiplayer Stability line contains
@@ -216,6 +216,7 @@ pwsh -File tests/Verify-Compatibility.ps1 -Managed "GAME\WH40KRT_Data\Managed" -
 pwsh -File tests/Verify-Installation.ps1
 pwsh -File tests/Verify-Diagnostics.ps1
 pwsh -File tests/Verify-PsychicBodyglove.ps1
+pwsh -File tests/Verify-Kelermorph.ps1
 python -B -m unittest discover -s tests
 pwsh -File tools/Package.ps1 -BaseArchive "PATH_TO_ORIGINAL_1.1.3_RELEASE_ZIP"
 ```

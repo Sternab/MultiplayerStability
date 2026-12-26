@@ -3,6 +3,15 @@
 This file records public milestones. Point releases that only corrected builds, diagnostics, or
 documentation are grouped with the behavior they support.
 
+## 1.2.1 (2026-12-26)
+
+- Targets a separate desync in the Void Shadows Kelermorph fight reported in
+  [#3](https://github.com/Sternab/MultiplayerStability/issues/3). The boss now ignores
+  unrelated weapon updates and refreshes its own weapon groups before choosing an attack.
+- Keeps the three pistols on independent cooldowns. No changes to ammo, action points,
+  player weapons or other enemies. Offline tests passed; co-op confirmation is pending.
+- Still targets Rogue Trader 1.7.2.2549. Update all players together.
+
 ## 1.2.0 (2026-12-26)
 
 - Checks the manifest against the compiled DLL at startup. An independent checker can warn

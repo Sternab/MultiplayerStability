@@ -32,7 +32,7 @@ namespace MultiplayerStability
             LogNoThrow("[Init] Enter point reached; bootstrapping Harmony.");
             var harmony = new Harmony(modification.Manifest.UniqueName);
             // Isolate installation errors so diagnostics can identify each failed class.
-            int patched = 0, failed = 0;
+            int patched = 0, failed = 0, kelermorphHooks = 0;
             Type[] patchTypes;
             try
             {
@@ -51,7 +51,11 @@ namespace MultiplayerStability
                 {
                     var processor = harmony.CreateClassProcessor(type);
                     if (processor.Patch() != null)
+                    {
                         patched++;
+                        if (type.DeclaringType == typeof(KelermorphWeaponFix))
+                            kelermorphHooks++;
+                    }
                 }
                 catch (System.Exception e)
                 {
@@ -61,6 +65,9 @@ namespace MultiplayerStability
                     LogNoThrow("[Init][ERR] patch class " + type.Name + " failed (class inert, others unaffected): " + e.Message);
                 }
             }
+            KelermorphWeaponFix.Installed = kelermorphHooks == 3;
+            if (!KelermorphWeaponFix.Installed)
+                LogNoThrow("[KelermorphFix][ERR] Incomplete hook set; leaving vanilla weapon handling active.");
             SafeWire("DesyncWatch", () => DesyncWatch.Wire());
             SafeWire("LeakDetector", () => LeakDetector.Wire(harmony));        // proactive out-of-tick hashed-draw detector (patch early, before gameplay JIT)
             LogNoThrow("[Init] Patches applied (" + patched + " classes"
