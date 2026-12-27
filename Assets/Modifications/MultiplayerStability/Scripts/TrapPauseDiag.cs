@@ -1,7 +1,7 @@
 // Paused rotation diagnostic. Rogue Trader 1.7 now null-checks the IK graph natively;
 // the mod no longer replaces ForceRotateToDesired. Keep keyed breadcrumbs and exception
 // evidence to validate that path. First 80 breadcrumbs per accepted pause episode;
-// invocation identity is (networkTick, unit, seq). Exceptions propagate unchanged.
+// compare entries within each episode by (networkTick, unit, seq). Exceptions propagate unchanged.
 // Diagnostic only, subset-safe. A logged exception does not by itself identify which
 // write completed; compare matching invocation keys across peers before drawing conclusions.
 using System;
@@ -78,7 +78,8 @@ namespace MultiplayerStability
             }
         }
 
-        // Exceptions are the divergence event itself -- always logged, ALWAYS rethrown unchanged.
+        // The prefix records entry, not completion. Both peers can throw. Log best-effort
+        // outside the breadcrumb budget and preserve the exception (unpaused seq = -1).
         private static Exception Finalizer(AbstractUnitEntity __instance, int __state, Exception __exception)
         {
             try

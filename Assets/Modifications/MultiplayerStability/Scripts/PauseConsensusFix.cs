@@ -1,21 +1,8 @@
-// Cooperative pause consensus fix.
-//
-// A paired v0.9.2 capture recorded the only unmatched accepted Pause transition of the session
-// immediately after an area load. The synchronized RequestPauseGameCommand ran on both peers, but
-// PauseController.IsPausedByPlayers compares m_PausedPlayer with NetworkingManager.PlayersReadyMask.
-// That mask is rebuilt from each peer's local ActivePlayers list, which can differ briefly while a
-// transferred save finishes loading. One requester can therefore satisfy "all ready players" on one
-// peer and not the other.
-//
-// Exact-parity multiplayer uses the actor roster already validated by MultiplayerCompatibility for
-// pause consensus. NetPlayer indices follow the same sorted actor order, so every peer tests the same
-// participant bits throughout the transfer epoch. Departing actors are removed by their stable start
-// index. Solo, mixed, unresolved, and reflection-drift paths retain vanilla behavior.
-//
-// Dark Heresy independently blocks PauseController.RequestPauseUi while a loading screen is active.
-// The first patch backports that narrow request guard using Rogue Trader's equivalent loading flags.
-// The roster patch also covers the post-hide interval in which the loading flags have cleared but
-// ActivePlayers has not yet converged.
+// The v0.9.2 pair at tick 130856 showed an unmatched pause after loading.
+// The capture does not isolate the ready mask as its cause. Native RequestPauseUi
+// checks loading screens. We also guard an in-progress load and use the sorted
+// save roster for IsPausedByPlayers until a participant leaves or the epoch ends.
+// This controls requests and voting, not whether SetIsPauseForce accepts the change.
 using System;
 using HarmonyLib;
 using Kingmaker.Controllers;
@@ -93,7 +80,7 @@ namespace MultiplayerStability
 
         private static void Postfix(PauseController __instance, ref bool __result)
         {
-            if (!MultiplayerCompatibility.TryGetPauseParticipantMask(
+            if (!MultiplayerCompatibility.TryGetEpochParticipants(
                 out NetPlayerGroup participants))
             {
                 return;

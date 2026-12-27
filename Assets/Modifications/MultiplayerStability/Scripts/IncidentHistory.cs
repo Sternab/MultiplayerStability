@@ -3,7 +3,7 @@ using System.Collections.Generic;
 
 namespace MultiplayerStability
 {
-    // Value types only. No references to game objects escape the simulation thread.
+    // Copied numbers and immutable strings only; no game object references.
     internal struct TraceRow
     {
         public int Tick;

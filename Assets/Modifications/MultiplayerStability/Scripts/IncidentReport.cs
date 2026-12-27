@@ -16,6 +16,7 @@ namespace MultiplayerStability
         public TraceWindow Events, Streams;
         public readonly List<string> PeerHashes = new List<string>();
         public readonly List<string> Player = new List<string>();
+        public readonly List<string> Scenes = new List<string>();
         public readonly List<string> Entities = new List<string>();
         public readonly List<string> Components = new List<string>();
         public readonly List<string> Errors = new List<string>();
@@ -37,7 +38,7 @@ namespace MultiplayerStability
         }
     }
 
-    // Queue only detached, immutable snapshots. Never call a Unity API, a game
+    // Queue detached snapshots. The producer must not modify them after enqueue. Never call a Unity API, a game
     // logger, or the game's serialization settings from the background writer.
     internal static class IncidentWriter
     {

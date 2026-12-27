@@ -19,6 +19,7 @@ namespace MultiplayerStability
     {
         private static IEnumerable<CodeInstruction> Transpiler(IEnumerable<CodeInstruction> instructions)
         {
+            MultiplayerStabilityMain.RecordTimeScale(false);
             var code = new List<CodeInstruction>(instructions);
             var replacement = AccessTools.Method(typeof(TurnController_SetTime_DeterministicAiSpeed_Patch),
                 nameof(HiddenForAiTurnSpeed));
@@ -40,6 +41,7 @@ namespace MultiplayerStability
             }
             matches[0].opcode = OpCodes.Call;
             matches[0].operand = replacement;
+            MultiplayerStabilityMain.RecordTimeScale(true);
             MultiplayerStabilityMain.LogNoThrow(
                 "[TimeScaleFix] TurnController.SetTime replaced exactly one fog getter.");
             return code;

@@ -13,22 +13,28 @@ TRACE = re.compile(r"^\s+t(\d+): (.*)")
 def legacy(path, tick):
     """Stream large GameLogFull files. Read one potential dump, never its repeated escalation."""
     selected = None
+    reading = False
     section = None
     with path.open(encoding="utf-8-sig", errors="replace") as log:
         for line in log:
             header = HEADER.search(line) if "DESYNC detected @" in line else None
-            if header:
+            if "DESYNC detected @" in line:
+                reading = False
                 section = None
+                if not header:
+                    continue
+                # Keep scanning headers for ambiguity, but never borrow a later section.
                 stage, start, room, players = header.groups()
                 if stage == "SERIOUS" or (tick is not None and tick != int(start)):
                     continue
                 if selected:
                     raise ValueError("multiple incidents; use --tick with a unique potential tick")
+                reading = True
                 snapshot = {"Tick": int(start), "Stage": "potential"}
                 selected = {"Schema": 0, "Players": int(players), "First": snapshot,
                             "Room": hashlib.sha256(room.encode()).hexdigest()[:24]}
                 continue
-            if not selected:
+            if not reading:
                 continue
             if "[DesyncWatch]" in line:
                 if "rng streams advanced near tick " in line:
@@ -51,6 +57,8 @@ def legacy(path, tick):
                 continue
             t, entry = match.groups()
             t = int(t)
+            if not snapshot[section]["From"] <= t <= snapshot["Tick"]:
+                raise ValueError("legacy trace row outside selected potential window")
             rows = snapshot[section]["Rows"]
             if section == "Streams":
                 for item in entry.split(","):
@@ -85,20 +93,23 @@ def load(path, tick=None):
     return report
 
 
-def compare_windows(snapshots, section, after=None):
-    """Compare only complete ticks. RLE counts preserve order without expanding runs."""
+def compare_windows(snapshots, section, initial=None):
+    """The snapshot tick may be incomplete. Rejoin its prefix and tail on escalation."""
     start = max(s[section]["From"] for s in snapshots)
-    if after is not None:
-        start = max(start, after + 1)
-    stop = min(s.get("Cutoff", s["Tick"]) for s in snapshots)
+    if initial:
+        start = max(start, initial[0]["Tick"], *(s[section]["From"] for s in initial))
+    stop = min(min(s.get("Cutoff", s["Tick"]), s["Tick"] - 1) for s in snapshots)
     print(f"  {section}: comparable ticks {start}..{stop}" if start <= stop
           else f"  {section}: no comparable ticks")
     if start > stop:
         return
     peers, orders = [], []
-    for snapshot in snapshots:
+    for index, snapshot in enumerate(snapshots):
         counts, order = Counter(), defaultdict(list)
-        for r in snapshot[section]["Rows"]:
+        rows = snapshot[section]["Rows"]
+        if initial:
+            rows = initial[index][section]["Rows"] + rows
+        for r in rows:
             t, kind, name, value, n = (r[k] for k in ("Tick", "Kind", "Key", "Value", "Count"))
             if not (isinstance(n, int) and n > 0 and isinstance(t, int) and
                     all(isinstance(x, str) for x in (kind, name, value))):
@@ -106,14 +117,19 @@ def compare_windows(snapshots, section, after=None):
             if not start <= t <= stop:
                 continue
             counts[t, kind, name, value] += n
-            order[t].append((kind, name, value, n))
+            # Capture seals the active run. Coalesce adjacent pieces, never A/B/A.
+            runs = order[t]
+            identity = (kind, name, value)
+            if runs and runs[-1][:3] == identity:
+                n += runs.pop()[3]
+            runs.append((*identity, n))
         peers.append(counts)
         orders.append(order)
     keys = sorted(set().union(*peers))
     unequal = [k for k in keys if len({p[k] for p in peers}) > 1]
     if unequal:
         t = unequal[0][0]
-        print(f"  Earliest observed {section} difference: tick {t} "
+        print(f"  Earliest observed {section} count/value difference: tick {t} "
               f"({snapshots[0]['Tick'] - t} ticks before {snapshots[0]['Stage']})")
         for k in unequal[:12]:
             tick, kind, name, value = k
@@ -132,6 +148,15 @@ def compare_windows(snapshots, section, after=None):
 
 def compare_roots(snapshots, field):
     per_peer = []
+    if field == "Entities":
+        orders = [[row.rsplit(" = ", 1)[0] for row in s[field]] for s in snapshots]
+        for index, names in enumerate(zip(*orders)):
+            if len(set(names)) > 1:
+                print(f"  First entity sequence difference at index {index}: " + " / ".join(names))
+                break
+        else:
+            if len(set(map(len, orders))) > 1:
+                print("  Entity sequence lengths differ: " + " / ".join(str(len(o)) for o in orders))
     for snapshot in snapshots:
         roots = defaultdict(list)
         for row in snapshot[field]:
@@ -170,6 +195,7 @@ def compare(reports):
         print("Legacy capture: counts in file order. Verify peer identity and truncation manually.")
     if len(reports) < first["Players"]:
         print("Partial group: some players are missing.")
+    print("Detection ticks can be incomplete. The initial detection tick is compared only with aligned escalation.")
     for phase in ("First", "Serious"):
         snapshots = [r.get(phase) for r in reports]
         if not all(snapshots):
@@ -187,9 +213,12 @@ def compare(reports):
                 print(f"  {field} differs between peers.")
         if any(s.get("Truncated") or s.get("Errors") for s in snapshots):
             print("  Incomplete snapshot: missing keys are not proof of missing game state.")
+        initial = [r["First"] for r in reports] if phase == "Serious" else None
         for section in ("Streams", "Events"):
-            compare_windows(snapshots, section, first["First"]["Tick"] if phase == "Serious" else None)
+            compare_windows(snapshots, section, initial)
         if first["Schema"]:
+            if all("Scenes" in s for s in snapshots):
+                compare_roots(snapshots, "Scenes")
             for field in ("Player", "Entities", "Components"):
                 if field != "Components" or snapshots[0]["Stage"] == "serious":
                     compare_roots(snapshots, field)

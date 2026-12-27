@@ -41,7 +41,7 @@ namespace MultiplayerStability
             string path = Path.Combine(directory, name);
             var report = new IncidentReport
             {
-                Version = "1.2.1", Module = "test", Room = IncidentReport.RoomTag("test-room"),
+                Version = "1.3.0", Module = "test", Room = IncidentReport.RoomTag("test-room"),
                 Engine = "test", Actor = 1, Players = 2,
                 First = new IncidentSnapshot
                 {

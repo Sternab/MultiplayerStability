@@ -22,7 +22,7 @@ $source = $source.Substring(0, $source.IndexOf($marker)) + @'
         public static void Run()
         {
             var mod = new OwlcatModification();
-            mod.Manifest.Version = "1.2.1";
+            mod.Manifest.Version = "1.3.0";
 #if INSTALL_WATCH
             mod.LoadedAssemblies = Array.Empty<Assembly>();
             Installation.CheckLegacyInstall(mod);
@@ -35,7 +35,7 @@ $source = $source.Substring(0, $source.IndexOf($marker)) + @'
             Installation.CheckLegacyInstall(mod);
             if (InstallNotice.Last == null) throw new Exception("Legacy DLL not detected");
             InstallNotice.Last = null;
-            name.Version = new Version(1, 2, 1, 0);
+            name.Version = new Version(1, 3, 0, 0);
             mod.LoadedAssemblies = new Assembly[] { System.Reflection.Emit.AssemblyBuilder.DefineDynamicAssembly(
                 name, System.Reflection.Emit.AssemblyBuilderAccess.Run) };
             Installation.CheckLegacyInstall(mod);
@@ -44,7 +44,7 @@ $source = $source.Substring(0, $source.IndexOf($marker)) + @'
             if (!Installation.Validate(mod) || InstallNotice.Last != null) throw new Exception("Valid install rejected");
             mod.Manifest.Version = "1.2.0";
             if (Installation.Validate(mod) || InstallNotice.Last == null) throw new Exception("Stale manifest");
-            mod.Manifest.Version = "1.2.1";
+            mod.Manifest.Version = "1.3.0";
             InstallNotice.Last = null;
             EngineBuildGuard.Supported = false;
             if (Installation.Validate(mod) || InstallNotice.Last == null) throw new Exception("Wrong engine");

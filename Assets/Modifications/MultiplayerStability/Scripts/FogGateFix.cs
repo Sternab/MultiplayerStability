@@ -1,8 +1,7 @@
 // Fog gate fix -- mechanics decisions must not read client-local fog-of-war in multiplayer.
 //
-// Entity.IsInFogOfWar is a cached flag written by each client's own fog reveal (Entity.cs:346 -- the
-// setter is driven from the view layer), so two co-op machines can disagree on it. Seven method sites
-// read this state:
+// Entity.FogOfWarTarget writes IsInFogOfWar from culling. Seven targeted
+// methods read that flag or IsVisibleForPlayer:
 //   1. AreaEffectEntity.ShouldUnitBeInside (aura membership and buff facts).
 //   2. UnitCombatJoinController.ShouldStartCombat (NPC combat entry).
 //   3. LOSGetter.GetBaseValue (buff apply/remove; keeps the separate HasLOS check).
@@ -16,7 +15,7 @@
 // movement-agent state, and ricochet candidate discovery remain separate risks. The patch's claim is
 // deliberately narrow: fog/visibility no longer adds another branch at these seven sites.
 //
-// TurnController.SetTime uses a separate always-1x multiplayer policy in LocalTimeScaleFix.cs.
+// TurnController.SetTime uses a separate ordinary AI speed policy in LocalTimeScaleFix.cs.
 // The v0.9 compatibility decision enables these predicate changes only under exact-build parity.
 using System;
 using System.Collections.Generic;
@@ -43,7 +42,7 @@ namespace MultiplayerStability
             // LOSGetter is internal (not referenceable by type) -- resolve by name.
             var losType = AccessTools.TypeByName("Kingmaker.LOSGetter");
             var los = losType != null ? AccessTools.Method(losType, "GetBaseValue") : null;
-            // Channel-B audit batch 2 sites (all the same never-fogged-in-MP policy):
+            // Additional fog readers covered by the same policy:
             //  - TickMovement / CurrentMaxSpeed: heading snap and 8x movement speed are separate in 1.7. Position is
             //    hashed, so a fog-disputed unit's whole move diverges per tick (base method only -- the
             //    Ship/Continuous/StarSystem overrides contain no fog reads).
@@ -69,6 +68,7 @@ namespace MultiplayerStability
 
         private static IEnumerable<CodeInstruction> Transpiler(IEnumerable<CodeInstruction> instructions, MethodBase original)
         {
+            MultiplayerStabilityMain.RecordFogSite(original, false);
             var code = new List<CodeInstruction>(instructions);
             var fogRepl = AccessTools.Method(typeof(FogGateFix), nameof(FogForMechanics));
             var visRepl = AccessTools.Method(typeof(FogGateFix), nameof(VisibleForMechanics));
@@ -102,6 +102,7 @@ namespace MultiplayerStability
                 matches[i].opcode = OpCodes.Call;
                 matches[i].operand = replacement;
             }
+            MultiplayerStabilityMain.RecordFogSite(original, true);
             MultiplayerStabilityMain.LogNoThrow(
                 "[FogGate] " + original.DeclaringType?.Name + "." + original.Name
                 + ": replaced exactly " + matches.Count + " client-local getter(s).");

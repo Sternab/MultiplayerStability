@@ -1,12 +1,7 @@
-// Tactician momentum diagnostic. TacticalAdvantagePassive accumulates a fractional remainder in
-// Data.MomentumThisCombat and awards a hashed buff each time the value crosses 100. Rogue Trader 1.7
-// now saves and hashes that remainder. The diagnostic remains useful for unequal event counts and
-// threshold crossings. It records the existing value without calling RequestSavableData: observing
-// the component must not create or alter simulation state.
-//
-// Dark Heresy marks TacticalAdvantagePassive obsolete and removes its momentum rulebook handler. That is
-// useful evidence that the subsystem changed, but it is not a directly portable correction for this game.
-// This class remains diagnostic only, subset-safe, and gated to an active multiplayer session.
+// TacticalAdvantagePassive now saves and hashes its scaled integer remainder.
+// Inspect existing component data without calling RequestSavableData, which
+// could create state. Missing means absent or unreadable. The 4,000-record cap
+// covers momentum events, not separate reset messages.
 using System;
 using System.Collections;
 using System.Collections.Generic;

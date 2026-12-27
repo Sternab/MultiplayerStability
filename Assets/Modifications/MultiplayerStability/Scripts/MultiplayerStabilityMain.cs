@@ -1,11 +1,12 @@
-// Multiplayer Stability 1.2: residual co-op fixes and diagnostics for Rogue Trader 1.7.
+// Multiplayer Stability: residual co-op fixes and diagnostics for Rogue Trader 1.7.
 // EngineBuildGuard checks the reviewed engine module before installing any hooks.
 // Simulation fixes and the sequenced loading protocol require an exact-build peer decision.
-// Save transport, preview isolation, visual RNG, and other retired fixes are now native.
+// Save transport, preview isolation, idle animation RNG and other retired fixes are now native.
 // Diagnostics do not suppress the game's desync dialog or start an automatic resync.
 // Patch classes install independently; any startup error invalidates the build for testing.
 // See DESIGN_NOTES.md for remaining policies, retired components, and validation limits.
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using System.Reflection;
 using HarmonyLib;
@@ -21,9 +22,63 @@ namespace MultiplayerStability
 
         public static OwlcatModification Modification { get; private set; }
 
+        // Only gameplay, compatibility and barrier hooks participate in the peer decision.
+        // Startup failures in logging, progress UI or the experience display are reported separately.
+        // A later Harmony rebuild can re-run a transpiler before the save starts.
+        // Recheck its latest result at negotiation, never change a live session mid-tick.
+        private static bool s_startupReady;
+        internal static bool HooksReady => s_startupReady && FogSites.Count == 7 && s_timeScaleMatched;
+        internal static bool OnGameThread => System.Threading.Thread.CurrentThread.ManagedThreadId == s_gameThread;
+        private static int s_gameThread;
+
+        private static Type[] RequiredHooks() => new[]
+        {
+            typeof(MessageNetManager_OnMessage_Compatibility_Patch),
+            typeof(ModsNetManager_OnJoinedLobby_Compatibility_Patch),
+            typeof(ModsNetManager_OnPlayerUpdate_Compatibility_Patch),
+            typeof(ModsNetManager_OnPlayerLeftRoom_Compatibility_Patch),
+            typeof(ModsNetManager_OnLeave_Compatibility_Patch),
+            typeof(PhotonManager_LoadSave_Compatibility_Patch),
+            typeof(SaveNetManager_DownloadSave_Compatibility_Patch),
+            typeof(LockNetManager_Lock_Sequenced_Patch),
+            typeof(LockNetManager_OnLockReceived_Sequenced_Patch),
+            typeof(LockNetManager_OnLeave_ResetSeq_Patch),
+            typeof(LoadingScreenRngFix),
+            typeof(SleepingUnitsController_Tick_DeterministicSleep_Patch),
+            typeof(EntityFader_Visible_NoSimWake_Patch),
+            typeof(FogGateFix),
+            typeof(TurnController_SetTime_DeterministicAiSpeed_Patch),
+            typeof(AbilityCustomDirectMovement_HandleNecessaryTargets_Deterministic_Patch),
+            typeof(ChargePathDiag.Partial_Patch),
+            typeof(PauseController_RequestPauseUi_LoadGuard_Patch),
+            typeof(PauseController_IsPausedByPlayers_EpochRoster_Patch),
+            typeof(DialogAnswerCommandFix.DialogAnswerGameCommand_StableAcceptance_Patch),
+            typeof(PsychicBodygloveFix),
+            typeof(KelermorphWeaponFix.WeaponEvent),
+            typeof(KelermorphWeaponFix.WeaponGroups),
+            typeof(KelermorphWeaponFix.BeforeDecision)
+        };
+
+        // A Harmony class can return successfully after a transpiler has returned unmodified IL.
+        // Count distinct successful targets, not invocations (other processors can run us again).
+        private static readonly HashSet<MethodBase> FogSites = new HashSet<MethodBase>();
+        private static bool s_timeScaleMatched;
+
+        internal static void RecordFogSite(MethodBase target, bool matched)
+        {
+            if (matched) FogSites.Add(target);
+            else FogSites.Remove(target);
+        }
+
+        internal static void RecordTimeScale(bool matched) => s_timeScaleMatched = matched;
+
         [OwlcatModificationEnterPoint]
         public static void Initialize(OwlcatModification modification)
         {
+            s_gameThread = System.Threading.Thread.CurrentThread.ManagedThreadId;
+            s_startupReady = false;
+            FogSites.Clear();
+            s_timeScaleMatched = false;
             Modification = modification;
             if (!Installation.Validate(modification))
                 return;
@@ -32,7 +87,8 @@ namespace MultiplayerStability
             LogNoThrow("[Init] Enter point reached; bootstrapping Harmony.");
             var harmony = new Harmony(modification.Manifest.UniqueName);
             // Isolate installation errors so diagnostics can identify each failed class.
-            int patched = 0, failed = 0, kelermorphHooks = 0;
+            var installed = new HashSet<Type>();
+            int failed = 0, kelermorphHooks = 0;
             Type[] patchTypes;
             try
             {
@@ -50,9 +106,10 @@ namespace MultiplayerStability
                 try
                 {
                     var processor = harmony.CreateClassProcessor(type);
-                    if (processor.Patch() != null)
+                    var methods = processor.Patch();
+                    if (methods != null && methods.Count > 0 && methods.All(method => method != null))
                     {
-                        patched++;
+                        installed.Add(type);
                         if (type.DeclaringType == typeof(KelermorphWeaponFix))
                             kelermorphHooks++;
                     }
@@ -60,17 +117,29 @@ namespace MultiplayerStability
                 catch (System.Exception e)
                 {
                     failed++;
-                    // "component inert" here means THIS PATCH CLASS is inert; a component built from
-                    // several patch classes can be left partially active (see DESIGN_NOTES.md).
-                    LogNoThrow("[Init][ERR] patch class " + type.Name + " failed (class inert, others unaffected): " + e.Message);
+                    LogNoThrow("[Init][ERR] patch class " + type.Name + " failed; check for partial installation: " + e.Message);
                 }
             }
             KelermorphWeaponFix.Installed = kelermorphHooks == 3;
             if (!KelermorphWeaponFix.Installed)
                 LogNoThrow("[KelermorphFix][ERR] Incomplete hook set; leaving vanilla weapon handling active.");
+            try
+            {
+                var missing = RequiredHooks().Where(t => !installed.Contains(t)).Select(t => t.Name).ToList();
+                if (FogSites.Count != 7) missing.Add("FogGate " + FogSites.Count + "/7");
+                if (!s_timeScaleMatched) missing.Add("TimeScaleFix pattern");
+                s_startupReady = missing.Count == 0;
+                LogNoThrow(HooksReady
+                    ? "[Init] Required hooks ready (7 fog sites, 1 AI speed site)."
+                    : "[Init][ERR] Not advertising readiness. Missing: " + string.Join(", ", missing));
+            }
+            catch (Exception e)
+            {
+                LogNoThrow("[Init][ERR] Cannot verify required hooks: " + e.Message);
+            }
             SafeWire("DesyncWatch", () => DesyncWatch.Wire());
             SafeWire("LeakDetector", () => LeakDetector.Wire(harmony));        // proactive out-of-tick hashed-draw detector (patch early, before gameplay JIT)
-            LogNoThrow("[Init] Patches applied (" + patched + " classes"
+            LogNoThrow("[Init] Patches applied (" + installed.Count + " classes"
                 + (failed > 0 ? ", " + failed + " FAILED" : "") + ").");
         }
 
@@ -84,7 +153,7 @@ namespace MultiplayerStability
             {
                 LogNoThrow(
                     "[Init][ERR] " + name
-                    + ".Wire failed (component inert, others unaffected): " + e.Message);
+                    + ".Wire failed; diagnostic coverage may be incomplete: " + e.Message);
             }
         }
 

@@ -2,21 +2,20 @@
 
 Targeted co-op desync fixes and diagnostics for **Warhammer 40,000: Rogue Trader**.
 
-**[Download 1.2.1](https://github.com/Sternab/MultiplayerStability/releases/tag/v1.2.1) for Rogue Trader 1.7.2.2549.**
+**[Download 1.3.0](https://github.com/Sternab/MultiplayerStability/releases/tag/v1.3.0) for Rogue Trader 1.7.2.2549.**
 Close the game and update every player with the same ZIP. For older builds, use the table below.
 
 | Rogue Trader | Multiplayer Stability |
 |---|---|
-| 1.7.2.2549 | [1.2.1](https://github.com/Sternab/MultiplayerStability/releases/tag/v1.2.1) |
+| 1.7.2.2549 | [1.3.0](https://github.com/Sternab/MultiplayerStability/releases/tag/v1.3.0) |
 | 1.7.2.2442 | [1.1.3](https://github.com/Sternab/MultiplayerStability/releases/tag/v1.1.3) |
 | 1.7.1.5 | [1.1.2](https://github.com/Sternab/MultiplayerStability/releases/tag/v1.1.2) |
 | 1.7.1.1 or 1.7.1.2340 | [1.1.1](https://github.com/Sternab/MultiplayerStability/releases/tag/v1.1.1) |
 | 1.7.0.2260 | [1.1.0](https://github.com/Sternab/MultiplayerStability/releases/tag/v1.1.0) |
 | 1.6.1.514 | [1.0.0](https://github.com/Sternab/MultiplayerStability/releases/tag/v1.0.0) |
 
-1.2.1 targets a co-op desync in the Void Shadows Kelermorph fight. Each pistol keeps
-its own cooldown. The fix passed offline tests in all six firing orders. Live co-op
-confirmation is pending.
+**Testers:** Replace the private 1.3.0 build with the release ZIP on every machine.
+The version label is the same, but the private build lacks the loading-screen fix.
 
 ## What The Mod Changes
 
@@ -24,7 +23,7 @@ Rogue Trader 1.7 implements many fixes previously supplied by this mod. Those pa
 removed, including the custom Steam transfer. Fast save transfer now belongs to the game.
 
 The remaining mod covers fog-dependent mechanics, charge-cache reuse, dash delivery, sleep
-consistency, pause consensus, dialogue command handling, and sequenced loading barriers. It also
+consistency, pause consensus, dialogue commands, loading-screen randomness and loading barriers. It also
 keeps bounded diagnostics for investigating desyncs. It never starts a resync automatically or
 suppresses the game's warning dialog.
 
@@ -37,7 +36,7 @@ no longer replaced by the old mod workarounds.
   logs an error and installs no patches.
 - The same Multiplayer Stability version and compiled DLL on every player.
 - Matching gameplay-affecting mods. The compatibility handshake does not certify other mods.
-- Save backups. Multiplayer validation of this port is still pending.
+- Back up your saves before updating.
 
 There are no required mod dependencies. GOG and four-to-six-player sessions remain unverified.
 
@@ -93,37 +92,32 @@ Do not mix mod versions in a co-op session.
 
 ## Multiplayer Check
 
-For 1.2.1, check that `Assemblies` contains both `MultiplayerStability.dll` and
+For 1.3.0, check that `Assemblies` contains both `MultiplayerStability.dll` and
 `MultiplayerStability.InstallCheck.dll`. At startup, search `GameLogFull.txt`
 (see [log location](#troubleshooting-and-reports)) for:
 
 ```text
-[MPStability] [Init] Multiplayer Stability 1.2.1; engine 1.7.2.2549; save transport is native.
-[MPStability] [Init] Patches applied (46 classes).
+[MPStability] [Init] Multiplayer Stability 1.3.0; engine 1.7.2.2549; save transport is native.
+[MPStability] [Init] Required hooks ready (7 fog sites, 1 AI speed site).
+[MPStability] [Init] Patches applied (45 classes).
 ```
 
 Do not continue if the line reports `FAILED`, or if any Multiplayer Stability line contains
 `[Init][ERR]`, `PATTERN NOT FOUND`, or a component `[ERR]`. Patch classes load independently, so one
 startup failure can leave a multi-class component only partly active.
 
-Before a save-transfer launch, peers exchange their compiled module IDs. The peer that starts the
-save checks those identities and the advertised manifest versions, then sends one reliable
-compatibility decision directly to each other peer before the game's `LoadSave` message. Decisions
-are keyed by sender so vanilla's non-owner and simultaneous save-start behavior remains available:
+Lobby checks are preliminary. After the save starts, look for `[Compat] Compatible: save upload epoch`
+on the sender and `[Compat] Compatible: save download epoch` on each receiver.
+The first loading screen that uses the fix logs `[LoadingScreenRng]` once per game launch.
 
-- matching manifest versions and compiled module IDs enable simulation fixes and custom
-  protocols;
-- a missing or different build selects vanilla simulation and barrier behavior for compatible
-  clients that support this protocol (0.9.0 and later);
-- if a peer advertises Multiplayer Stability but the save-sender decision is missing or invalid,
-  the client refuses the load. A `[Compat][BLOCKED]` line identifies the failed transfer. Check
-  both players' startup logs first. A sampled RNG call is not a connection error.
-
-Look for `[Compat] Compatible` on every peer when testing the fixes. Pre-0.9 builds do not understand
-this decision and remain unsupported in mixed-version sessions. The module ID identifies the
-compiled assembly but does not prove that every Harmony patch installed correctly, so clean startup
-logs are still required.
-
+- The sender checks manifest versions, compiled module IDs and required hook readiness. An
+  incomplete installation or unresolved identity selects vanilla rules for peers that receive
+  the disabled decision. This does not verify other mods or changes made after startup.
+- A missing or invalid decision can block the load. Check `[Compat][BLOCKED]` and all players'
+  startup logs. A sampled RNG call alone does not indicate a connection error.
+- A slow player is not a timeout. If a player cannot queue a required barrier message at all
+  after at least 30 attempts and 30 seconds, the mod requests a local exit from co-op.
+  Look for `[SeqLock][ERR]`. Save the logs from each machine before retrying.
 
 ## Known Limitations
 
@@ -132,7 +126,10 @@ logs are still required.
 - Hidden AI turns use the ordinary AI speed instead of the fog-dependent 16x branch.
 - The sleep policy keeps combat-relevant units consistent by distance and keeps corpses revealed;
   NPC-dense and corpse-heavy areas still need performance checks.
-- Dash effects resolve from the endpoint. A local completion tick can still differ.
+- Dash delivery uses the charging flag and precomputed targets. It does not recheck live
+  distance. The completion tick can still differ.
+- A repeated dialogue answer can match a later presentation of the same option. No change to
+  dialogue acceptance or dash delivery is included in 1.3.0.
 - Weather combat-exit decisions and unequal momentum events remain diagnostic investigations.
   The engine now saves/hashes the Tactician remainder and fixes the invalid healing context.
 - Successful compilation, target checks, and startup testing do not establish multiplayer correctness.
@@ -189,8 +186,10 @@ python tools/compare_reports.py --tick 5146546 host.txt client.txt third.txt
 ```
 
 The second command is for older full logs with both RNG and UUID traces. Use the potential
-mismatch tick. Do not mix text logs with JSON. The tool identifies the earliest difference it
-can observe in shared history. It cannot prove the initiating call or recover missing records.
+mismatch tick. Do not mix text logs with JSON. The tool compares complete ticks, reports order and count
+differences separately, and uses matching escalations to finish a split detection tick.
+It cannot prove the initiating call or recover missing records. Entity detail covers the
+cross-scene and main-area lists, not every state the game hashes.
 
 ## Uninstalling
 
@@ -215,6 +214,7 @@ Use PowerShell 7 for the offline checks and the code-only package:
 pwsh -File tests/Verify-Compatibility.ps1 -Managed "GAME\WH40KRT_Data\Managed" -ModDll "artifacts\MultiplayerStability.dll" -Dnlib "PATH_TO_DNLIB.dll"
 pwsh -File tests/Verify-Installation.ps1
 pwsh -File tests/Verify-Diagnostics.ps1
+pwsh -File tests/Verify-Network.ps1
 pwsh -File tests/Verify-PsychicBodyglove.ps1
 pwsh -File tests/Verify-Kelermorph.ps1
 python -B -m unittest discover -s tests

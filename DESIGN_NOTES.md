@@ -2,8 +2,8 @@
 
 ## Status
 
-1.2.1 targets Rogue Trader **1.7.2.2549**. The 17 active
-components span 22 C# files including startup, installation and reporting code. Component
+1.3.0 targets Rogue Trader **1.7.2.2549**. The 18 active
+components span 23 C# files including startup, installation and reporting code. Component
 IDs below remain stable for comparison with 1.0.0.
 
 ## Installation and diagnostics
@@ -17,7 +17,7 @@ if neither new file is installed, or recover from an assembly loader failure.
 
 DesyncWatch freezes the latest 600 ticks at the first potential mismatch. Two independent
 rings hold up to 4,096 RNG state changes and 8,192 event runs. Adjacent repetitions retain
-their count. A partial oldest tick is excluded from comparison. On save transfer, room leave
+their count. A partial oldest tick is excluded from comparison. On transfer decision, room leave
 or tick regression, the mod clears the histories. A later serious warning adds only new
 history and a second state snapshot to that incident. A serious report without its first
 snapshot is marked as such.
@@ -29,11 +29,17 @@ calls and diverted RNG are not counted. The event trace also records first fact 
 combat weather, charge paths, paused rotations and Tactician momentum within diagnostic limits.
 Local hash ticks are not sender ticks. The bucket heuristic never controls gameplay.
 
-Each snapshot includes standalone player child hashes and up to 2,048 entity hashes.
-At escalation the mod also records up to 4,096 individual part and fact hashes. Missing
-or truncated detail does not prove an entity or component was absent. These fingerprints
-do not reconstruct the full state hash. Hashing runs on the game thread at detection, not
-continuously. Measure the cost on busy maps before public release.
+In 1.3.0, each snapshot includes selected player roots (including Achievements and
+ProcessionalMapState). Entity detail covers two distinct lists: PlayerState.CrossSceneState and
+LoadedAreaState.MainState. Each gets 1,024 entity slots and, at escalation, 2,048 part/fact
+hashes. Scene metadata includes the name, data flag and recorded/total counts. Preserve list
+order. These are standalone fingerprints, not the game's rotating hash slice or full area hash.
+Missing or truncated detail is not proof of absence. Measure detection cost on populated maps.
+
+The detection tick can span two captures. The comparison tool excludes the final open tick.
+For matching escalations it joins the two parts of the earlier boundary tick in order, merges
+adjacent identical runs and respects each ring's truncation boundary. Legacy text parsing
+stays inside the selected potential block. Reports from earlier schema-1 builds remain readable.
 
 Only detached records go to the bounded background writer. A temporary file is replaced
 on escalation. Only the last 12 matching report files are kept. The report uses a room
@@ -48,19 +54,48 @@ writer errors or queue pressure can leave incomplete evidence. No extra network 
 - UI guards and diagnostics do not change synchronized gameplay.
 - The reviewed engine module is checked before patch discovery. A different module installs nothing.
 - Harmony classes install independently. Any startup error invalidates the candidate for testing.
-- Native save transport is never intercepted or reconfigured by this version.
+- Save payloads and the choice of Steam or Photon remain native. A compatibility failure
+  can prevent LoadSave or refuse a download.
 
-The compatibility handshake remains at `SaveNetManager.UploadSave/DownloadSave`, which retain
-their task contracts. It no longer controls the game's transport choice. The native coordinator
-selects Steam or Photon independently.
+### Readiness and loading
+
+The startup registry in MultiplayerStabilityMain requires the gameplay, compatibility and
+sequenced barrier classes to return patched methods. A declined Prepare is not success.
+FogGate must match seven distinct methods and the AI speed transpiler must match its getter.
+UI and diagnostic hooks are not part of this decision. This observes our installation, not
+the effective IL after later mods run. A failed installation does not imply rollback.
+
+A healthy peer advertises its module ID; an incomplete one advertises an empty ID.
+Lobby agreement alone does not enable fixes. In 1.7.2.2549, SaveNetManager.UploadSave
+calls PhotonManager.CloseRoom before SendMessageToOthers(byte) with LoadSave (1).
+The hook on that overload sends each peer a decision immediately before this message.
+A false send result takes the game's normal send-failure path. The receiver uses the
+actual sender at DownloadSave. Disabled decisions retain the v1 format. Enabled decisions use v2 and
+include a fresh 16-byte ID used only by the loading protocol, never by simulation RNG.
+A new decision replaces the pending one for that actor. Native LoadSave has no matching
+ID; this relies on ordered delivery from one sender, not an atomic network transaction.
+
+For each lock point and ordinal, peers track incoming reaches and successful outgoing
+enqueues independently. A queued message is not a delivery acknowledgement. Direct sends
+avoid the empty-recipient success case in the broadcast API. Only the next ordinal can
+arrive early. Departures remove the original player bit. A delayed frame with another
+save ID is ignored. Lock frames (v3) distinguish a reach from a recovery reply. A peer
+can answer a reach for the last completed ordinal once per second per requester, even
+when it no longer polls that point. Only a peer waiting on that ordinal with a queued
+reach to the responder can count the reply. Replies never trigger further replies.
+
+A slow peer causes a warning at 30 seconds and continued retries.
+A required recipient with no successful local enqueue after at least 30 attempts and
+30 seconds triggers the native StopPlaying path locally. Switching halfway to vanilla
+cannot recover an occurrence another peer already left. There is no forced remote kick.
 
 ## Retained Components
 
 | ID | Component | 1.7 behavior and evidence |
 |---|---|---|
-| C01 | MultiplayerCompatibility | Same all-to-all module identity and save-sender epoch decision; API targets checked against 1.7. |
+| C01 | MultiplayerCompatibility | Required hook readiness, module identity and save-sender decision. |
 | C04 | DesyncWatch | Logs hash buckets, RNG fingerprints, child/entity hashes, UUID callers, and transition context; no dialog suppression. |
-| C07 | SequencedLocks | Identity/retry/abort/progress policy retained; native LockNetManager is unchanged at the reviewed methods. |
+| C07 | SequencedLocks | Save-specific ordinals, enqueue tracking, retries and progress. No mid-barrier fallback. |
 | C08 | DeterministicSleep | Distance policy for combat-relevant units, cutscene/starship holds, corpse reveal, and fade-wake cancellation remain. Ambient predicate updated to the 1.7 deterministic frustum and combat exception. |
 | C09 | FogGateFix | Seven method sites, one getter each. The previous two movement reads now live separately in TickMovement and CurrentMaxSpeed. |
 | C10 | DashDeliveryFix | Endpoint delivery and UniqueId ordering retained. Exact new HandleNecessaryTargets signature includes isMoving. |
@@ -68,23 +103,36 @@ selects Steam or Photon independently.
 | C14 | LocalTimeScaleFix | Only the fog-dependent AI fast-forward patch remains. Local pause-bind slow motion is fixed natively. |
 | C20 | WeatherCombatExitDiag | The profile-override-dependent simulation decision remains; diagnostic only. |
 | C21 | TrapPauseDiag | Keyed pause-episode breadcrumbs and exception logging only. Native IK null checks replace our containment. |
-| C23 | ChargePathDiag | Partial cache suppression and bounded resolution logs moved to TurnBasedPathfindingService. Exact hits and final attack behavior remain intact. |
+| C23 | ChargePathDiag | Partial cache suppression and bounded resolution logs moved to TurnBasedPathfindingService. Exact matches retain target checks. Test the final attack separately. |
 | C24 | TacticianDiag | Records existing remainder and event order without creating data. The engine now saves/hashes the remainder. |
 | C27 | PauseConsensusFix | Existing loading guard and transfer-epoch roster retained. Native code adds a loading-screen guard but still derives the ready mask from local ActivePlayers. |
 | C28 | DialogAnswerCommandFix | Existing offered-answer/cue-occurrence policy retained; native command-side drop guards remain. |
 | C29 | UiLifecycleGuards | Only the experience display's disposed-unit guard remains. Other captured paths are repaired natively. |
 | C34 | PsychicBodygloveFix | Restricts the armour's fake-critical callback to hits on the wearer. |
 | C35 | KelermorphWeaponFix | Isolates the boss's equipment notifications and refreshes its three pistol groups before AI selection. |
+| C36 | LoadingScreenRngFix | Redirects the loading screen's serialized random stream to the local UI stream after the exact-build decision. |
+
+### Loading screen RNG
+
+On the Roaring Pit exit, two reports showed six versus three LoadingScreen draws
+at tick 3765252. It was the only recorded stream that differed at 3765264. The first
+different local randomState hashes followed at 3765268. Both samples included
+ShowEmptyAreaScreen, but they do not identify which hint or portrait branch varied.
+
+LoadingScreenVM.Random supplies the UI with a serialized stream on normal loads.
+The postfix replaces only that result with PFStatefulRandom.UI, which the engine
+excludes from serialization. ResetUI, ExceptionReporter and other substituted
+results pass through. The hash calculation and random stream list are unchanged.
 
 The older paired captures establish the defect mechanisms and prior mitigations. They do not
 validate these patches against new content, changed surrounding code, or the new transfer stack.
 
 ### Psychic Bodyglove
 
-In [issue #3](https://github.com/Sternab/MultiplayerStability/issues/3), the first divergent
-ticks were 3914103 and 4033354. The host attached `PsychicBodyglove_CountBuff` to Cassia
+In [issue #3](https://github.com/Sternab/MultiplayerStability/issues/3), the earliest observed differences
+were at ticks 3914103 and 4033354. The host attached `PsychicBodyglove_CountBuff` to Cassia
 seven and five times respectively. Both clients attached it once per incident. Those extra
-attachments account for the 96 and 64 extra GlobalUuid draws. The traces do not establish
+attachments are consistent with 96 and 64 extra recorded GlobalUuid draws. The traces do not establish
 why callback counts differed. The separate 21:29 mismatch did not have this signature.
 
 `AbilityCriticalHit` raises `IFakeCriticalHandler` on the attacker. Global subscribers also
@@ -122,8 +170,9 @@ and available targets still determine which attacks the AI uses.
 
 The cache patch only returns null from `FindPartialCachedPath`. It does not skip charge delivery,
 move the caster, or suppress the final attack. Full cache hits still include target identity.
-The dash patch still waits for the mechanics endpoint before handling targets. This preserves the
-correction for the early version that attacked from the starting position and therefore missed.
+The dash patch uses IsCharging rather than the new isMoving argument. On the normal path,
+the endpoint is written before the flag clears. Cleanup can also clear it. All remaining
+precomputed targets are delivered without rechecking distance, including targets that moved.
 
 Test charges into occupied cells, parries, repeated targeting previews, and destructible cover.
 Confirm the final attack occurs, not merely that movement finishes without a desync.
@@ -140,7 +189,8 @@ each non-negative timer ages once after the staged apply pass. Compute failures 
 untouched; apply failures can leave partial flag writes before vanilla reruns.
 
 This remains a deliberate behavior change. Far scripted approaches, populated narrative areas,
-starships, and corpse-heavy maps are required regression tests.
+starships, and corpse-heavy maps are required regression tests. The 25 m cutscene hold is not
+a guarantee of playback: CheckIsAnyAnchorActive separately tests local fog and a 24.2 m radius.
 
 In 1.7.1.1, `CanJoinCombat` also excludes uncontrollable remote companions. The mod calls the
 engine predicate rather than duplicating it, so that exclusion is preserved. The new predicate
@@ -150,7 +200,7 @@ the mod does not replace that controller or remove those guards.
 
 ## Retired Components
 
-The old implementations remain in git history, not in the 1.1 build.
+These implementations were retired in 1.1. Their source remains in git history.
 
 | Former component | Native replacement observed |
 |---|---|
@@ -186,6 +236,19 @@ These findings justify retiring the two narrow workarounds. They are not a full 
 achievement or Proving Ground interaction. No proprietary blueprint exports are included here.
 
 ## Validation
+
+### 1.3.0 validation
+
+The two independent transfer reset hooks were removed and the loading screen getter
+was added. Expect 45 classes and 51 target bindings. Verify-Network compiles the
+production startup, handshake, loading screen and lock code with
+substitute Harmony results, game objects, a clock and a rejecting transport. It checks
+the six-versus-three draw case, recovery replies, duplicate suppression and rejection
+of stale saves and ordinals. These tests do not exercise live Photon delivery.
+
+The private two-player build completed six save loads and 14 barriers per player,
+including a non-host load. It produced the Prison incident above. The new getter
+still needs a paired test of that transition on the release build.
 
 ### 1.2.1 offline checks
 

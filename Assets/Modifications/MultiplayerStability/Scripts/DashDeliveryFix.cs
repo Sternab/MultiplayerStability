@@ -1,12 +1,9 @@
-// Dash-through delivery mitigation retained for Rogue Trader 1.7.
-// MoveAlongPath still polls the local movement agent and filters targets by live distance.
-// Defer delivery while the synchronized IsCharging flag is set, then handle the precomputed
-// targets in UniqueId order after the caster's mechanics position reaches the endpoint.
-// Delivering at the first poll previously broke Charge's final melee attack by resolving it
-// from the starting position. The endpoint ordering is intentionally preserved here.
-// 1.7 adds an isMoving argument and changes target enumeration; bind the exact new signature.
-// The local completion tick can still differ. This stabilizes the delivered target set and
-// position, not every tick-sensitive downstream effect. Exact parity required; solo is vanilla.
+// AbilityCustomDirectMovement.MoveAlongPath calls HandleNecessaryTargets during
+// movement and after the endpoint write. Resolving at the first poll previously
+// broke the final melee attack. In compatible play this patch uses IsCharging
+// as a phase signal, not the isMoving argument. It delivers remaining precomputed
+// targets by UniqueId without rechecking live distance. A target can have moved.
+// Neither the local completion tick nor downstream timing is synchronized here.
 using System;
 using System.Collections.Generic;
 using System.Reflection;
@@ -67,7 +64,7 @@ namespace MultiplayerStability
                 if (!MultiplayerCompatibility.SimulationFixesEnabled)
                     return true;
                 // The final call is after MoveAlongPath writes the endpoint and clears this hashed flag.
-                // This identifies the endpoint phase; it does not make the locally-driven completion tick equal.
+                // Cleanup can also clear the flag; it is not proof the path finished.
                 var casterUnit = context.Caster as BaseUnitEntity;
                 if (casterUnit == null)
                     return true;

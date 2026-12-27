@@ -1,31 +1,13 @@
-// Charge-path cache fix and diagnostic. A tester reported a desync after charge, attack, and parry
-// with the caster and target on the same tile. ChargeBuff appeared 12-13 ticks before both first
-// mismatches.
+// TurnBasedPathfindingService.FindPathChargeTB_Blocking (1.7.2.2549) checks full,
+// then partial paths before recomputing. The partial lookup can cut a cached path
+// at the desired node without checking target identity. MoveAlongPath uses the
+// last node as the caster position. Preview and simulation queues are separate;
+// the old same-tile report does not prove a current-build desync.
 //
-// In Rogue Trader 1.7, TurnBasedPathfindingService.FindPathChargeTB_Blocking still tries
-// FindFullCachedPath, then FindPartialCachedPath, then ComputeAndCachePath. The partial lookup matches on
-// caster, origin, and ignoreBlockers, but not destination or target identity. It then finds the destination
-// as a node index inside a cached path and cuts there. 1.7 separates preview and simulation queues
-// by IsSimulationTick. Reuse within either queue is still target-blind; the historical cross-peer
-// failure is not proven on this build. Charge
-// delivery's MoveAlongPath then writes context.Caster.Position = lastNode.Vector3Position.
-// The reviewed Dark Heresy implementation removed the partial lookup and
-// requires target identity on full-cache hits
-// (DH PathfindingService :713).
-//
-// Since v0.8.30, multiplayer disables partial-cache reuse by returning null from the prefix.
-// Exact target-checked hits stay cached, unmatched paths recompute, and solo is unchanged. This changes
-// simulation behavior, so the v0.9 compatibility decision enables it only under exact-build parity.
-//
-// The resolution diagnostic remains enabled. Its installation evidence is limited because the
-// prefix and postfix live in the same patch class, so silence alone is inconclusive (a failed install
-// removes both). Verification of the fix requires all three: (1) no [Init][ERR] for Partial_Patch at boot,
-// (2) the one-time "[ChargeFix] Active" line, (3) no subsequent "partial-cache" source line in MP.
-// Diagnostics log the first 64 routine charge-path resolutions per process with source
-// (exact-cache / partial-cache / computed), caster, origin/destination, target id+position, and the
-// resolved path's final node (read reflectively because GraphNode lives in the A* assembly).
-// A partial-cache result while the exact-build fix is active always logs because it is an invariant
-// violation. UI previews can call this path repeatedly, so routine records are bounded.
+// A compatible save disables only the partial lookup. Look for a clean install,
+// the activation line and no partial hits during that epoch. The source tag is
+// shared diagnostic state, not a reentrant invocation ID. Silence alone cannot
+// verify the hook. Routine paths are limited to 64 per process.
 using System;
 using System.Collections;
 using System.Reflection;
@@ -63,10 +45,7 @@ namespace MultiplayerStability
             }
         }
 
-        // In multiplayer, partial-cache reuse is disabled because the lookup omits target identity.
-        // Exact target-checked hits remain enabled and vanilla recomputes when no exact match exists.
-        // Solo is unchanged. The diagnostic postfix remains enabled:
-        // a "partial-cache" source line in MP would mean the fix is not holding.
+        // Partial-cache records are expected when the save decision selects vanilla.
         [HarmonyPatch(typeof(TurnBasedPathfindingService), "FindPartialCachedPath",
             typeof(UnitMovementAgentBase), typeof(Vector3), typeof(Vector3), typeof(bool))]
         internal static class Partial_Patch
@@ -77,9 +56,7 @@ namespace MultiplayerStability
             {
                 if (!MultiplayerCompatibility.SimulationFixesEnabled)
                     return true;                                 // solo/unresolved/mixed: vanilla reuse
-                // Once exact parity is confirmed, suppression is unconditional. Logging is best-effort and
-                // can never route back to the defective lookup (the activation-log-in-fail-open pattern has now
-                // bitten three times; rule: activation logs never live inside fail-open trys).
+                // A logging failure must not restore a suppressed lookup.
                 __result = null;
                 LogActiveOnce();
                 return false;                                    // no partial reuse: fall through to compute

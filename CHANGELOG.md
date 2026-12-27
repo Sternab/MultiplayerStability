@@ -3,6 +3,24 @@
 This file records public milestones. Point releases that only corrected builds, diagnostics, or
 documentation are grouped with the behavior they support.
 
+## 1.3.0 (2026-12-27)
+
+- Loading-screen tips and companion choices now use local UI randomness in compatible
+  co-op sessions. Different numbers of choices could cause a desync on area transitions,
+  observed when leaving the Roaring Pit in Commorragh.
+- Fixed a loading barrier that could release one player after a failed send. Track successful
+  sends per recipient and ignore lock messages from previous save transfers.
+- A player who finished a loading step can still answer a retry from a player who missed
+  that step's message. The reply cannot advance the next step.
+- Slow loads keep waiting. A sustained local failure to queue a required message requests
+  a local co-op exit after at least 30 attempts and 30 seconds.
+- Check required patch installation as well as DLL and manifest identity. Make the decision
+  immediately before the native LoadSave message. Save compression and transport stay native.
+- Report main-area and cross-scene entity lists separately. Include achievement and processional
+  map fingerprints. Compare entity order and split ticks without borrowing records from later incidents.
+- No change to combat, dialogue or movement rules. Still targets Rogue Trader 1.7.2.2549.
+  Update everyone together, including players who tested the private 1.3.0 build.
+
 ## 1.2.1 (2026-12-26)
 
 - Targets a separate desync in the Void Shadows Kelermorph fight reported in
@@ -98,8 +116,9 @@ documentation are grouped with the behavior they support.
 
 - Added an exact-parity correction for the Cyber Eagle's Proving Ground extra-turn marker. Paired
   three-player v0.9.7 logs recorded the host replacing the final bonus 16 times while both clients
-  replaced it 15 times for the same Officer-granted Abelard turn. The host consumed 11 extra
-  `GlobalUuid` draws and entity hashes diverged immediately afterward.
+  replaced it 15 times for the same Officer-granted Abelard turn. At tick 5146543 the logs recorded
+  608/592/592 `GlobalUuid` draws, a difference of 16 (corrected from 11). The potential
+  mismatch was reported at tick 5146546.
 - Only the current Proving Ground marker owned by the granted-turn unit may now execute. Detached,
   disposed, and stale marker callbacks are rejected. The final replace-stacking bonus remains the
   same, while redundant remove-and-recreate cycles and their UUID allocation are removed.

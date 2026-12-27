@@ -1,20 +1,12 @@
-// Synchronized dialogue-answer command fix.
+// v0.9.2, detection tick 203339: Answer_0001 and Cue_4 appeared on one peer.
+// The capture does not identify which guard fired. DialogAnswerGameCommand checks
+// CuePlayScheduled and CurrentCueUpdateTick before calling SelectAnswer.
 //
-// A paired v0.9.2 capture showed the host execute Answer_0001 and Cue_4 while the client executed
-// neither, immediately before a persistent fork. DialogAnswerGameCommand is synchronized, but its
-// ExecuteInternal silently returns when either CuePlayScheduled is true locally or the command's
-// captured cue tick is older than CurrentCueUpdateTick. Those fields are local transient controller
-// state, not command identity, and Dark Heresy retains the same two early returns.
-//
-// Under exact-build compatibility, an answer command is accepted when its answer is still offered
-// by the peer's current cue. The first command for that concrete cue occurrence wins; later commands
-// for the same cue occurrence are ignored, preserving the duplicate protection previously supplied
-// by CuePlayScheduled. Commands that pass vanilla's guards still execute through vanilla unchanged.
-// Only a command that vanilla would silently drop is re-routed through SelectAnswer.
-//
-// Manual-character answers retain vanilla behavior because they use a separate selection path.
-// Reflection drift declines the patch. A real SelectAnswer exception is allowed to surface once and
-// is never retried through a fail-open path after partial narrative mutation.
+// For a currently offered non-manual answer, suppress duplicates of the last
+// locally accepted cue reference and update tick. Override the two native guards
+// otherwise. A GUID and command tick cannot prove the intended presentation:
+// a stale command can match an answer offered again on a later visit.
+// Never retry a partially executed SelectAnswer. Manual selection stays native.
 using System;
 using HarmonyLib;
 using Kingmaker;

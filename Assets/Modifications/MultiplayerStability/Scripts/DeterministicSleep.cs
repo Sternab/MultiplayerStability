@@ -7,7 +7,7 @@
 // In multiplayer, a replacing prefix computes one final verdict per unit:
 //   - combat and combat-capable units use synchronized flags and party distance;
 //   - ambient units that cannot join combat retain the vanilla camera/fog verdict;
-//   - dying units, Sleepless units, nearby active-cutscene units, and starships remain awake;
+//   - holds cover dying units, nearby cutscene actors and ships; branch precedence is below;
 //   - finally-dead units receive the synchronized IsDeathRevealed=true policy.
 // Verdicts are staged before mutation, then applied in entity-pool order. AwakeTimer values age once
 // per synchronized simulation step. A replacing prefix avoids the repeated IsSleeping writes and
@@ -31,12 +31,8 @@ namespace MultiplayerStability
     [HarmonyPatch(typeof(SleepingUnitsController), nameof(SleepingUnitsController.Tick))]
     internal static class SleepingUnitsController_Tick_DeterministicSleep_Patch
     {
-        private const float FarDistanceSq = 40f * 40f;             // combat-capable / bystander sleep valve
-                                                                    // (generous buffer over join-scan vision)
-        // Separate, tighter radius for the ambient cutscene-hold (v0.8.6, measured: Thassera co-op held 21
-        // scene-loops running at 40m -- a solo-vs-co-op A/B pinned the residual chug on exactly this;
-        // vanilla pauses those loops off-camera, so holding a plaza's worth is real extra simulation).
-        // Any synced radius is deterministically correct -- this only trades ambient liveliness vs perf.
+        private const float FarDistanceSq = 40f * 40f; // Combat-capable bystanders.
+        // Performance policy for ambient loops, not an engine visibility threshold.
         private const float CutsceneHoldDistanceSq = 25f * 25f;
 
         private static readonly List<AbstractUnitEntity> s_awake = new List<AbstractUnitEntity>();
@@ -46,29 +42,17 @@ namespace MultiplayerStability
         private static bool s_loggedError;
         private static int s_censusTicks;
 
-        // PREFIX with skip-original in multiplayer (v0.8.3) -- NOT a postfix. The postfix design ran AFTER
-        // vanilla's pass, so every unit where the two verdicts disagreed got TWO IsSleeping writes per tick
-        // (vanilla's, then ours) -- and the IsSleeping/IsDeathRevealed setters call View.UpdateViewActive()
-        // on every change. In Thassera that was ~32 disagreeing units x 2 view toggles x 20 ticks/s = a
-        // constant GameObject-activation storm (the "dreadful FPS" regression; the awake COUNT was never the
-        // cost -- census showed awake 96 vs vanilla 128). As a replacing prefix, each unit gets exactly ONE
-        // write of a stable value; the setters' change-guards then no-op in steady state. Vanilla's pass is
-        // represented below (VanillaShouldSleep) for the ambient branch. Solo runs the original method.
-        // A compute-phase exception returns true before mutation, leaving the original Tick to run.
+        // Both changing setters can call UpdateViewActive. A replacing prefix avoids the
+        // second change from a postfix. The old Thassera census (96 awake vs 128) measured
+        // a net difference, not the number of view activations or their cost.
         private static bool Prefix()
         {
             try
             {
                 if (!MultiplayerCompatibility.SimulationFixesEnabled)
                     return true;                                 // solo/unresolved/mixed: vanilla Tick
-                // Census policy: full deterministic verdict while the party fights (synced flag, bounded
-                // counts) AND -- since the Channel-B audit -- for any unit that COULD join combat, even in
-                // peaceful play (combat starts are decided on the previous tick's census, so combat-capable
-                // units' sleep must be deterministic BEFORE the fight exists). Ambient units that cannot currently
-                // join combat keep the vanilla camera verdict, preserving the voidship-bridge perf carve-out.
-                // Overrides: dying units are held awake so sleep does not gate death resolution;
-                // cutscene-held-near-party units and starships do not sleep; corpse reveal state is
-                // re-asserted deterministically below.
+                // Join checks can read the previous census before combat starts. Keep
+                // join candidates on the distance policy even outside combat.
                 bool combatMode = Game.Instance.Player.IsInCombat;
                 int vanillaAwake = Game.Instance.State.AllAwakeUnits.Count;
                 int heldCount = 0;
@@ -79,48 +63,21 @@ namespace MultiplayerStability
                 foreach (var unit in Game.Instance.State.AllUnits)
                 {
                     bool dying = unit.HitPointsLeft <= 0 && !unit.LifeState.IsFinallyDead;
-                    // Capture 10 confirmed a second invariant: a unit
-                    // under an ACTIVE cutscene must resolve its sleep state IDENTICALLY on all clients,
-                    // because sleep gates cutscene pause/resume (CutscenePlayerData.TickScene ->
-                    // AllAnchorsInactive) and downstream commands (unit SPAWNS) fork if one client's
-                    // cutscene runs while the other's is paused. Deterministic does NOT mean always-awake:
-                    // holding by synced party DISTANCE pauses far ambient loops on the same tick everywhere
-                    // (safe) while keeping nearby scene actors running. The v0.6.5 unconditional hold kept
-                    // EVERY ambient-loop actor awake and tanked FPS on cutscene-dense maps (voidship bridge
-                    // crew are all loop-cutscene anchors -- the second bridge perf regression).
+                    // A hold affects sleep only. CutscenePlayerData.CheckIsAnyAnchorActive
+                    // separately reads fog and uses its own distance threshold.
                     bool cutsceneHeld = InActiveCutscene(unit) && NearParty(unit, CutsceneHoldDistanceSq);
                     if (cutsceneHeld)
                         heldCount++;
-                    // Starships are NEVER slept. Space combat runs with combatMode=True, but the distance
-                    // valve is meaningless at ship scale (ships sit hundreds of units apart, all read as
-                    // ">40m = far") and idle allied ships aren't flagged IsInCombat -- so the valve slept
-                    // them, and a slept ship's view doesn't render until a move command wakes it (field report:
-                    // "allied ships only appear after moving", census showed awake 2 vs vanilla 4). Space
-                    // combat is a handful of units, so always-awake is free.
+                    // The ground radius is too short for separated ships.
                     bool held = dying || cutsceneHeld || (unit is StarshipEntity);
-                    // Channel-B audit rank 3: combat STARTS are always decided on the PREVIOUS tick's census
-                    // (UnitCombatJoinController is registered before SleepingUnitsController), and the join
-                    // scan + its enemy.IsAwake term read that census directly. So any unit that CAN join
-                    // combat must take the deterministic distance verdict even in peaceful mode -- otherwise
-                    // a fog-slept-on-one-machine unit joins combat (minting facts/initiative/position snap)
-                    // on the other machine only: the capture-5-shaped encounter-boundary fork. Ambient units
-                    // failing CanJoinCombat (Extra/Passive/etc.) keep the vanilla verdict (bridge perf).
+                    // In the ambient branch, a hold overrides the final vanilla verdict.
                     bool sleep = combatMode || IsCombatCapable(unit)
                         ? ShouldSleepDeterministic(unit, held)
-                        : (VanillaShouldSleep(unit) && !held);       // replicated vanilla verdict + the overrides
-                                                                     // (we REPLACE vanilla's pass, so we must
-                                                                     // compute its verdict ourselves -- reading
-                                                                     // unit.IsSleeping here would be last tick's)
-                    // Two-pass: COMPUTE everything first, mutate nothing yet -- so if any verdict throws,
-                    // the outer catch leaves the vanilla census untouched (the fail-open guarantee;
-                    // the old single-pass version had already half-mutated the census by that point).
+                        : (VanillaShouldSleep(unit) && !held);
                     s_pendingUnits.Add(unit);
                     s_pendingSleep.Add(sleep);
                 }
-                // Apply pass: trivial assignments only. Per-unit write ORDER matches vanilla (corpse reveal
-                // FIRST, then IsSleeping -- SleepingUnitsController :57-:69): both setters call
-                // UpdateViewActive() and view activeness depends on both flags, so the reversed order could
-                // flicker a corpse's view off/on when its state changes.
+                // Match vanilla's corpse-then-sleep write order (both can refresh the view).
                 for (int i = 0; i < s_pendingUnits.Count; i++)
                 {
                     var unit = s_pendingUnits[i];
@@ -144,15 +101,9 @@ namespace MultiplayerStability
                         + " (prev-tick census " + vanillaAwake + "), cutsceneHeld " + heldCount
                         + ", combatMode=" + combatMode + ".";
                 }
-                // Timer aging is the final state mutation in the pass. Vanilla ages AwakeTimer inside
-                // ShouldBeSleeping, which every unit
-                // passed through -- our deterministic branch bypasses that method, so without this loop a
-                // Wake()'d combat-capable unit would keep a positive timer forever. Policy: any timer >= 0
-                // ages by the synced sim DeltaTime, for EVERY unit, uniformly. (Deliberate, documented
-                // divergence from vanilla, which freezes timers for units slept by its earlier clauses --
-                // suppressed/camera-frozen; uniform aging is deterministic and cannot strand a timer.)
-                // Compute failures precede this loop and cannot double-age a timer. AwakeTimer is an
-                // auto-property on this game build, so no exception is expected during the loop.
+                // Read timers before decrementing. Unlike vanilla, we also age timers
+                // on suppressed or camera-frozen units. Do this last to avoid double
+                // decrement if a verdict throws and vanilla runs instead.
                 for (int i = 0; i < s_pendingUnits.Count; i++)
                 {
                     var unit = s_pendingUnits[i];
@@ -168,13 +119,7 @@ namespace MultiplayerStability
                 if (!s_loggedError)
                 {
                     s_loggedError = true;
-                    // Compute-phase failures leave ALL unit state untouched -- verdicts AND timers; the
-                    // compute pass is pure since v0.8.4 (VanillaShouldSleep no longer mutates AwakeTimer;
-                    // aging is staged last in apply) -- and vanilla's own Tick then runs normally (return
-                    // true). An apply-pass failure could leave partial flag writes before vanilla re-runs
-                    // -- never observed; the apply path is list ops and change-guarded property sets, and
-                    // timer aging follows the known throwing operations. An unexpected failure inside the
-                    // timer loop could still leave a partially aged prefix before vanilla runs.
+                    // Verdict failures precede our writes. Apply failures can leave partial state.
                     MultiplayerStabilityMain.LogNoThrow(
                         "[DetSleep][ERR] census rebuild failed, vanilla pass runs instead: " + e);
                 }
@@ -182,14 +127,7 @@ namespace MultiplayerStability
             }
         }
 
-        // Pure verdict replica of 1.7.1.1 SleepingUnitsController.ShouldBeSleeping for the
-        // ambient branch, since the prefix REPLACES vanilla's pass. Vanilla mutates AwakeTimer inside this
-        // method; here the verdict only READS it (same pre-decrement semantics as vanilla's >= 0 check) and
-        // the aging is STAGED into the apply pass because (a) the deterministic branch bypassed the
-        // decrement entirely, so a Wake()'d combat-capable unit kept a positive timer forever; (b) a
-        // compute-phase mutation broke the "untouched vanilla on exception" claim and risked a double
-        // decrement when vanilla reran after a failure). Deliberately client-local (camera/fog) exactly
-        // like vanilla: this branch only serves units that currently cannot join combat.
+        // 1.7.2.2549 SleepingUnitsController.ShouldBeSleeping, with timer aging deferred.
         private static bool VanillaShouldSleep(AbstractUnitEntity unit)
         {
 #pragma warning disable 612
@@ -208,8 +146,7 @@ namespace MultiplayerStability
 
         private static bool ShouldSleepDeterministic(AbstractUnitEntity unit, bool held)
         {
-            // Blueprint.IsFake is [Obsolete] but still the only "trap actor / non-mechanical placeholder"
-            // flag, and vanilla SleepingUnitsController.ShouldBeSleeping reads it too -- match it for parity.
+            // Non-game and fake units take precedence over holds in this branch.
 #pragma warning disable 612
             if (!unit.IsInGame || unit.Blueprint.IsFake)
 #pragma warning restore 612
@@ -218,42 +155,22 @@ namespace MultiplayerStability
                 return false;
             if (unit.Suppressed)
                 return true;
-            // Vanilla invariant (ShouldBeSleeping :94/:103): a non-suppressed Sleepless unit NEVER sleeps
-            // via the camera/fog clauses -- roaming spawner units and follower behaviours rely on it. This
-            // check was missing since v0.6.1 (combat mode) and the combat-capable peaceful rule widened the
-            // exposure. Order matches vanilla: Suppressed sleep wins over Sleepless.
+            // For remaining units suppression precedes Sleepless, as in vanilla.
             if (unit.Sleepless)
                 return false;
-            // Wake() is a simulation-side lifecycle contract, not a camera preference. Preserve vanilla's
-            // pre-decrement semantics: a non-negative timer keeps the unit awake for this tick, and the
-            // staged apply pass ages it once afterward. Dark Heresy centralizes the same invariant by
-            // masking sleep while the timer is active.
             if (unit.AwakeTimer >= 0f)
                 return false;
-            // Everything else sleeps by synced DISTANCE alone (replaces the camera/fog test for ALL unit
-            // kinds). Deliberately NO Commands.Empty gate (the Thassera FPS regression, v0.8.1): city crowds
-            // walk routes, so their command queue is never empty -- with the gate they could NEVER sleep and
-            // whole narrative maps stayed awake. Vanilla's own off-camera freeze pauses mid-walk NPCs all the
-            // time, so distance-pausing a busy unit is precedented; both inputs (positions, commands) are
-            // synced, so the verdict stays deterministic. Behavior note: far-away units walking toward the
-            // party (>40m scripted approaches) doze until within range -- deterministic on both machines.
-            // NOTE: deliberately NOT vanilla's CutsceneControlledUnit.IsSleepingAllowed here either -- it
-            // reads the cutscene's Paused flag, which is itself set from client-local sleep state (capture
-            // 10); active-cutscene units are already held awake above, deterministically.
+            // No command-queue exemption: far scripted approaches may pause mid-walk.
             return !NearParty(unit, FarDistanceSq);
         }
 
-        // "Under an active cutscene" via the entry itself (GetCurrentlyActive), NOT vanilla's
-        // IsSleepingAllowed -- that predicate answers "is the cutscene paused", and the pause flag is
-        // written from client-local sleep state, so it diverges across clients.
+        // Inspect the active entry, not the local pause flag.
         private static bool InActiveCutscene(AbstractUnitEntity unit)
         {
             var controlled = unit.CutsceneControlledUnit;
             return controlled != null && controlled.GetCurrentlyActive() != null;
         }
 
-        // Synced-distance valve for the cutscene hold: party positions are lockstep state, so this verdict
-        // is identical on every client -- unlike the camera test it replaces.
         private static bool NearParty(AbstractUnitEntity unit, float sqDistance)
         {
             var party = Game.Instance.Player.PartyAndPets;
@@ -266,7 +183,7 @@ namespace MultiplayerStability
         }
 
         // "Could this unit enter combat?" This uses the engine's current public join predicate so the
-        // deterministic census covers the same candidate set on game build 1.7.1.1, including its
+        // deterministic census covers the same candidate set on game build 1.7.2.2549, including its
         // remote-companion exclusion. Re-audit the predicate and its inputs after an engine update.
         private static bool IsCombatCapable(AbstractUnitEntity unit)
         {
@@ -275,13 +192,8 @@ namespace MultiplayerStability
         }
     }
 
-    // Channel-B audit rank 4: EntityFader.set_Visible (the fog-dissolve FADE effect -- pure view code) calls
-    // EntityData.Wake(~2s) on every client-local visibility flip, writing the sim-side AwakeTimer that the
-    // vanilla peaceful sleep verdict honors. Every fog boundary crossing therefore minted a one-sided awake
-    // window at exactly the reveal moments where combat starts -- the amplifier that manufactured census
-    // divergence even when both clients' fog eventually agreed. In multiplayer, cancel THIS caller's Wake by
-    // restoring the pre-call AwakeTimer (never touching Wake() itself -- sim-legitimate wakes stay intact).
-    // Cosmetic residue only: a re-fogged unit may sleep mid fade-out (it is invisible anyway). Solo vanilla.
+    // EntityFader.Visible can call Wake during a fade. Restore the timer around the
+    // entire setter, including nested writes. A setter call does not prove Wake ran.
     [HarmonyPatch(typeof(EntityFader), nameof(EntityFader.Visible), MethodType.Setter)]
     internal static class EntityFader_Visible_NoSimWake_Patch
     {
@@ -302,8 +214,7 @@ namespace MultiplayerStability
                     if (!s_loggedActive)
                     {
                         MultiplayerStabilityMain.LogNoThrow(
-                            "[DetSleep] FaderWakeCancel active; fog-dissolve fades no longer write "
-                            + "the simulation awake timer.");
+                            "[DetSleep] FaderWakeCancel active; monitoring the fade setter.");
                         s_loggedActive = true;
                     }
                 }

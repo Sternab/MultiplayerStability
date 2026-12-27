@@ -7,14 +7,14 @@ $ErrorActionPreference = 'Stop'
 Add-Type -Path $Dnlib
 $context = [dnlib.DotNet.ModuleDef]::CreateModuleContext()
 $context.AssemblyResolver.PreSearchPaths.Add((Resolve-Path $Managed).Path)
-$modules = @('Code', 'RogueTrader.GameCore', 'StatefulRandom') | ForEach-Object {
+$modules = @('Code', 'RogueTrader.GameCore', 'StatefulRandom', 'Kingmaker.Utility.Random') | ForEach-Object {
     [dnlib.DotNet.ModuleDefMD]::Load((Join-Path $Managed ($_ + '.dll')), $context)
 }
 $mod = [dnlib.DotNet.ModuleDefMD]::Load((Resolve-Path $ModDll).Path, $context)
 $watchPath = Join-Path (Split-Path (Resolve-Path $ModDll).Path) 'MultiplayerStability.InstallCheck.dll'
 $watch = [dnlib.DotNet.ModuleDefMD]::Load($watchPath, $context)
 foreach ($dll in @($mod, $watch)) {
-    if ($dll.Assembly.Version.ToString() -ne '1.2.1.0') { throw "Wrong version: $($dll.Assembly.FullName)" }
+    if ($dll.Assembly.Version.ToString() -ne '1.3.0.0') { throw "Wrong version: $($dll.Assembly.FullName)" }
     $entries = @($dll.GetTypes().Methods | Where-Object {
         $_.CustomAttributes.AttributeType.FullName -contains 'Kingmaker.Modding.OwlcatModificationEnterPointAttribute'
     })
@@ -104,7 +104,39 @@ foreach ($patch in $mod.GetTypes()) {
     }
     Write-Output "TARGET OK $($patch.FullName): $($resolved.Count)"
 }
-if ($classes -ne 46 -or $targets -ne 52) { throw "Unexpected patch inventory: $classes classes / $targets targets" }
+if ($classes -ne 45 -or $targets -ne 51) { throw "Unexpected patch inventory: $classes classes / $targets targets" }
+# The loading VM must still return the serialized stream on normal loads. The
+# replacement must still be explicitly excluded from the game's RNG snapshots.
+$rng = 'Kingmaker.Utility.Random.PFStatefulRandom'
+$getter = Find-Method 'Kingmaker.Code.UI.MVVM.VM.LoadingScreen.LoadingScreenVM' 'get_Random' @()
+$source = @($getter.Body.Instructions | Where-Object {
+    $_.OpCode.Name -eq 'ldsfld' -and $_.Operand.DeclaringType.FullName -eq $rng -and $_.Operand.Name -eq 'LoadingScreen'
+})
+if ($getter.MethodSig.RetType.FullName -ne 'Kingmaker.Utility.StatefulRandom.StatefulRandom' -or $source.Count -ne 1) {
+    throw 'Review LoadingScreenVM.Random before redirecting its result.'
+}
+$collect = (Find-Method $rng 'CollectSerializableStatefulRandom' @()).Body.Instructions
+$excluded = foreach ($i in 0..($collect.Count - 2)) {
+    if ($collect[$i].OpCode.Name -eq 'ldsfld' -and $collect[$i].Operand.DeclaringType.FullName -eq $rng -and
+        $collect[$i+1].Operand.Name -eq 'Remove') { [string]$collect[$i].Operand.Name }
+}
+if ('UI' -notin $excluded -or 'LoadingScreen' -in $excluded) {
+    throw 'Review the serialized RNG stream list before redirecting loading screens.'
+}
+# Inspect the state machine, not just the public async wrapper.
+$upload = @($types.Values | Where-Object {
+    $_.FullName -like 'Kingmaker.Networking.SaveNetManager/<UploadSave>d__*'
+})
+if ($upload.Count -ne 1) { throw 'Review the UploadSave state machine.' }
+$body = (Find-Method $upload[0].FullName 'MoveNext' @()).Body.Instructions
+$close = @($body | Where-Object { $_.Operand.Name -eq 'CloseRoom' })
+$send = @($body | Where-Object {
+    $_.Operand.FullName -eq 'System.Boolean Kingmaker.Networking.PhotonManager::SendMessageToOthers(System.Byte)'
+})
+if ($close.Count -ne 1 -or $send.Count -ne 1 -or $close[0].Offset -ge $send[0].Offset -or
+    $body[($body.IndexOf($send[0]) - 1)].OpCode.Name -ne 'ldc.i4.1') {
+    throw 'Review changed LoadSave call or CloseRoom order before enabling save decisions.'
+}
 # The boss refresh uses this public callback locally. It must remain a direct
 # forwarder, not switch the active weapon set or send an equipment notification.
 $feature = 'Kingmaker.UnitLogic.FactLogic.EnableAttackWithPairedWeapon'

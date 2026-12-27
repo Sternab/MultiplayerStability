@@ -1,26 +1,10 @@
-// Weather combat-exit diagnostic (capture "0.8.17 SECOND"). At combat end
-// (tick 7595434, FakeEmperorAppear), one
-// client drew the hashed Weather stream once more than the other; Player.Weather/Wind.NextWeatherChange
-// are in the player hash, so the player bucket diverged before randomState.
-//
-// WeatherController.HandlePartyCombatStateChanged(false)
-// (:320) chooses post-combat weather/wind inclemency from VFXWeatherSystem.Instance.IsProfileOverriden --
-// a visual-system flag -- plus the veil counter and CurrentWeatherEffect,
-// then calls SetNewInclemency on the weather controller if its TargetInclemency differs and on the wind
-// controller if its TargetInclemency differs (:347-:354). Each call draws hashed PFStatefulRandom.Weather
-// and writes hashed player fields. The diagnostic logs both controllers' TargetInclemency values, the
-// profile-override flag, veil counter, CurrentWeatherEffect, and pre/post Weather fingerprints for each
-// SetNewInclemency call. Controller identity comes from the m_WeatherData reference.
-//
-// This component does not change behavior. Do not use DisableStatefulRandomContext here: these draws
-// write hashed player fields, so client-random fallback values would introduce a direct state divergence.
-//
-// InclemencyType, IsProfileOverriden, and TargetInclemency's return type live in Owlcat.Runtime.Visual,
-// which is not a template reference assembly, so those members are accessed reflectively.
-// CurrentWeatherEffect is a public field, not a property.
-//
-// Log-only and subset-safe. MP-gated to keep solo logs quiet (mid-session instrumentation, not
-// teardown path, so the 0.8.17 departure-gate issue does not apply).
+// The 0.8.17 SECOND pair at tick 7595434 showed an extra Weather draw, not
+// which predicate differed. On eligible maps HandlePartyCombatStateChanged
+// clears weather on entry. On exit the veil selects wind; a visual profile
+// override can change the weather choice. Each target comparison gates an update.
+// InclemencyController.SampleWeather draws only for nonempty cooldown arrays.
+// A local RNG fallback is unsafe: the resulting timing is written into player state.
+// Access Visual assembly types reflectively. CurrentWeatherEffect is a field.
 using System;
 using System.Collections.Generic;
 using System.Reflection;
@@ -183,12 +167,8 @@ namespace MultiplayerStability
         }
     }
 
-    // Draw-site half: every terminal SetNewInclemency logs WHICH controller (weather vs wind, identified by
-    // the private m_WeatherData reference against Player.Weather/Player.Wind), the arguments, and the
-    // pre->post Weather fingerprint (captured in __state so the draw itself is bracketed) -- so calls from
-    // Tick or veil handlers are distinguishable from the combat-exit pair, and an unequal call COUNT vs an
-    // unequal ARGUMENT is immediately visible in a two-sided diff. The inclemency parameter's type is the
-    // unreferenced Visual enum, so arguments arrive as object[].
+    // Identify weather vs wind by m_WeatherData. Arguments and fingerprints bracket
+    // the terminal call but do not identify every caller.
     [HarmonyPatch]
     internal static class InclemencyController_SetNewInclemency_Diag_Patch
     {

@@ -1,15 +1,6 @@
-// Sequenced co-op loading barriers.
-//
-// Rogue Trader reuses the same one-byte lock point for several barriers in an area transition. A fast
-// peer can announce the next occurrence while a slow peer still owns the previous accumulator. This
-// protocol adds an epoch-local ordinal so the announcements cannot be consumed by the wrong barrier.
-//
-// The protocol runs only under the session-latched exact-build gate. Reach messages are idempotent and
-// retransmitted once per second. A malformed/mixed packet, internal failure, or 30-second timeout sends
-// an explicit epoch ABORT. Peers that receive it clear sequenced state and resume the untouched one-byte
-// vanilla protocol. Delivery still depends on Photon's reliable message path; this is coordinated fallback,
-// not a distributed-consensus guarantee. LockNetManager.GetProgress reads the active sequenced group so
-// loading UI retains vanilla's current/target/me display while the custom protocol is active.
+// The game reuses a loading point. A save-specific ID separates transfers and an
+// ordinal separates occurrences. Reliable enqueue is not an acknowledgement.
+// Never fall back to a fresh vanilla accumulator halfway through a barrier.
 using System;
 using System.Collections.Generic;
 using HarmonyLib;
@@ -20,176 +11,263 @@ namespace MultiplayerStability
 {
     internal static class SequencedLocks
     {
-        private const uint Magic = 0x4B4C534D; // "MSLK" in little-endian byte order
-        private const byte ProtocolVersion = 1;
-        private const byte KindReach = 1;
-        private const byte KindAbort = 2;
-        private const int FrameSize = 11;
+        private const uint Magic = 0x4B4C534D; // MSLK
+        private const byte ProtocolVersion = 3;
+        private const byte Reach = 0;
+        private const byte Reply = 1;
+        private const int FrameSize = 27; // magic, version, point, ordinal, save ID, kind
         private const float RetrySeconds = 1f;
-        private const float AbortSeconds = 30f;
+        private const float WarningSeconds = 30f;
 
-        private static readonly Dictionary<long, NetPlayerGroup> s_groups =
-            new Dictionary<long, NetPlayerGroup>();
-        private static readonly Dictionary<byte, int> s_nextSeq =
-            new Dictionary<byte, int>();
-        private static readonly Dictionary<byte, int> s_activeSeq =
-            new Dictionary<byte, int>();
-        private static readonly Dictionary<byte, float> s_activeSince =
-            new Dictionary<byte, float>();
-        private static readonly Dictionary<byte, float> s_lastAnnounce =
-            new Dictionary<byte, float>();
+        private sealed class Barrier
+        {
+            public int Sequence;
+            public bool Active;
+            public float Started;
+            public float NextSend;
+            public bool Warned;
+            public bool SendFailed;
+            public int Attempts;
+            public NetPlayerGroup Received;
+            public NetPlayerGroup Early;
+            public NetPlayerGroup Queued;
+            public float[] NextReply;
+        }
 
-        private static bool s_aborted;
+        private static readonly Dictionary<byte, Barrier> Points = new Dictionary<byte, Barrier>();
+        private static Guid s_epoch;
+        private static bool s_stopping;
         private static bool s_loggedActive;
+        private static bool s_loggedFailure;
         private static bool s_loggedProgressFailure;
 
-        private static long Key(byte point, int sequence)
-            => ((long)point << 32) | (uint)sequence;
+        private static Barrier Get(byte point)
+        {
+            if (!Points.TryGetValue(point, out var barrier))
+                Points.Add(point, barrier = new Barrier());
+            return barrier;
+        }
+
+        internal static void ResetBaseline(string reason, Guid epoch = default)
+        {
+            Points.Clear();
+            s_epoch = epoch;
+            s_stopping = false;
+            s_loggedFailure = false;
+            MultiplayerStabilityMain.LogNoThrow("[SeqLock] Baseline reset (" + reason + ").");
+        }
 
         internal static bool TryLock(NetLockPointId pointId, out bool result)
         {
             result = false;
-            if (!MultiplayerCompatibility.ProtocolsEnabled || s_aborted)
+            if (!MultiplayerCompatibility.ProtocolsEnabled)
                 return false;
+            if (s_stopping)
+                return true;
 
-            byte point = (byte)pointId;
             try
             {
-                if (!s_activeSeq.TryGetValue(point, out int sequence))
+                byte point = (byte)pointId;
+                var barrier = Get(point);
+                float now = Time.realtimeSinceStartup;
+                if (!barrier.Active)
                 {
-                    sequence = s_nextSeq.TryGetValue(point, out int next) ? next : 0;
-                    s_nextSeq[point] = sequence + 1;
-                    s_activeSeq[point] = sequence;
-                    s_activeSince[point] = Time.realtimeSinceStartup;
-                    s_lastAnnounce[point] = float.NegativeInfinity;
-                    long initialKey = Key(point, sequence);
-                    s_groups[initialKey] = Get(initialKey).Add(NetworkingManager.LocalNetPlayer);
+                    barrier.Active = true;
+                    barrier.Started = now;
                     LogActiveOnce();
                     MultiplayerStabilityMain.LogNoThrow(
-                        "[SeqLock] Reached barrier #" + sequence + " (point " + pointId + ").");
+                        "[SeqLock] Reached barrier #" + barrier.Sequence + " (point " + pointId + ").");
                 }
 
-                float now = Time.realtimeSinceStartup;
-                if (now - s_lastAnnounce[point] >= RetrySeconds)
-                {
-                    Announce(KindReach, point, sequence);
-                    s_lastAnnounce[point] = now;
-                }
-
-                long key = Key(point, sequence);
-                if (Get(key).Contains(NetworkingManager.PlayersReadyMask))
-                {
-                    Complete(point, sequence);
-                    result = true;
+                var local = NetworkingManager.LocalNetPlayer;
+                if (s_epoch == Guid.Empty || local.Index < 1
+                    || !MultiplayerCompatibility.TryGetEpochParticipants(out var participants)
+                    || !participants.Contains(local))
                     return true;
-                }
 
-                if (now - s_activeSince[point] >= AbortSeconds)
+                // The local player's bit includes the offline bit. Departures remove their
+                // bit from the epoch participants; a briefly empty active list does not.
+                var others = participants.Del(local);
+                if (now >= barrier.NextSend)
                 {
-                    AbortEpoch(
-                        "barrier #" + sequence + " point " + pointId + " exceeded "
-                        + (int)AbortSeconds + " seconds",
-                        true);
-                    return false;
+                    barrier.NextSend = now + RetrySeconds;
+                    barrier.Attempts++;
+                    Announce(point, barrier, others);
                 }
 
-                return true;
+                if (barrier.Queued.Contains(others) && barrier.Received.Contains(others))
+                {
+                    // A faster peer can already be waiting at the next occurrence.
+                    Points[point] = new Barrier { Sequence = barrier.Sequence + 1, Received = barrier.Early };
+                    result = true;
+                    MultiplayerStabilityMain.LogNoThrow(
+                        "[SeqLock] Barrier #" + barrier.Sequence + " (point " + point + ") complete.");
+                }
+                // Do not terminate a session just because another player is still loading.
+                // Count attempts too: a single long frame must not exhaust the retry budget.
+                else if (now - barrier.Started >= WarningSeconds && barrier.Attempts >= 30
+                    && !barrier.Queued.Contains(others))
+                {
+                    MultiplayerStabilityMain.LogNoThrow("[SeqLock][ERR] Cannot announce " + pointId
+                        + " #" + barrier.Sequence + " after " + barrier.Attempts
+                        + " attempts. Stopping local co-op instead of releasing an incomplete barrier.");
+                    s_stopping = true;
+                    try { PhotonManager.Instance.StopPlaying("MultiplayerStability: loading barrier send failure"); }
+                    catch
+                    {
+                        s_stopping = false;
+                        barrier.Attempts = 0;
+                        throw;
+                    }
+                }
+                else if (now - barrier.Started >= WarningSeconds && !barrier.Warned)
+                {
+                    barrier.Warned = true;
+                    MultiplayerStabilityMain.LogNoThrow("[SeqLock][WARN] Still waiting at " + pointId
+                        + " #" + barrier.Sequence + " after 30s; queued=" + barrier.Queued
+                        + " reached=" + barrier.Received + " required=" + others + ". Continuing retries.");
+                }
             }
             catch (Exception e)
             {
-                AbortEpoch("TryLock failed: " + e.Message, true);
+                WarnOnce("Barrier poll failed; retrying: " + e.Message);
+            }
+            return true;
+        }
+
+        private static byte[] Frame(byte point, int sequence, byte kind)
+        {
+            var frame = new byte[FrameSize];
+            WriteUInt32(frame, 0, Magic);
+            frame[4] = ProtocolVersion;
+            frame[5] = point;
+            WriteInt32(frame, 6, sequence);
+            Buffer.BlockCopy(s_epoch.ToByteArray(), 0, frame, 10, 16);
+            frame[26] = kind;
+            return frame;
+        }
+
+        private static bool TrySend(NetPlayer peer, byte[] frame)
+        {
+            try
+            {
+                var photon = PhotonManager.Instance;
+                if (photon == null) return false;
+                var target = photon.PlayerToActorNumber(peer);
+                return target.ActorNumber > 0 && photon.SendMessageTo(target, 8, frame, 0, frame.Length);
+            }
+            catch (Exception e)
+            {
+                WarnOnce("Barrier send failed: " + e.Message);
                 return false;
+            }
+        }
+
+        private static void Announce(byte point, Barrier barrier, NetPlayerGroup others)
+        {
+            // A broadcast can succeed with no recipients. Remember per-peer successes.
+            if (others.IsEmpty) return;
+            var frame = Frame(point, barrier.Sequence, Reach);
+            for (int i = 1; i <= NetPlayerGroup.MaxPlayerIndex; i++)
+            {
+                var peer = new NetPlayer(i);
+                if (!others.Contains(peer))
+                    continue;
+                if (TrySend(peer, frame))
+                {
+                    barrier.Queued = barrier.Queued.Add(peer);
+                    continue;
+                }
+                if (!barrier.SendFailed)
+                {
+                    barrier.SendFailed = true;
+                    MultiplayerStabilityMain.LogNoThrow("[SeqLock][WARN] Could not queue point " + point
+                        + " #" + barrier.Sequence + " for player " + i + "; retrying.");
+                }
             }
         }
 
         internal static bool TryOnReceived(NetPlayer player, ReadOnlySpan<byte> bytes)
         {
             bool ours = HasMagic(bytes);
-            if (!MultiplayerCompatibility.ProtocolsEnabled || s_aborted)
+            if (!MultiplayerCompatibility.ProtocolsEnabled)
                 return ours;
-
-            if (!ours)
+            if (!ours || bytes.Length != FrameSize || bytes[4] != ProtocolVersion
+                || (bytes[26] != Reach && bytes[26] != Reply))
             {
-                AbortEpoch(
-                    "received a vanilla or foreign lock packet while sequenced protocol was active",
-                    true);
-                return false;
+                WarnOnce("Ignored unexpected lock frame during a sequenced load.");
+                return true;
             }
+            if (s_stopping || s_epoch == Guid.Empty || new Guid(bytes.Slice(10, 16)) != s_epoch)
+                return true;
+            if (!MultiplayerCompatibility.TryGetEpochParticipants(out var participants)
+                || player.Index < 1 || player.Index > NetPlayerGroup.MaxPlayerIndex || !participants.Contains(player))
+                return true;
 
+            var barrier = Get(bytes[5]);
+            int sequence = ReadInt32(bytes, 6);
+            // A reply can only satisfy our own outstanding reach. Never answer it or
+            // buffer it for a later occurrence, even when both peers have advanced.
+            if (bytes[26] == Reply)
+            {
+                if (sequence == barrier.Sequence && barrier.Active && barrier.Queued.Contains(player))
+                    barrier.Received = barrier.Received.Add(player);
+                return true;
+            }
+            if (sequence == barrier.Sequence)
+                barrier.Received = barrier.Received.Add(player);
+            else if (sequence == barrier.Sequence + 1 && barrier.Active && barrier.Queued.Contains(player))
+                barrier.Early = barrier.Early.Add(player);
+            else if (barrier.Sequence > 0 && sequence == barrier.Sequence - 1)
+                ReplyToRetry(player, bytes[5], barrier);
+            return true;
+        }
+
+        // We no longer poll the completed occurrence. A peer that missed our reach
+        // can still retry it. Answer that peer only; never alter current progress.
+        private static void ReplyToRetry(NetPlayer peer, byte point, Barrier barrier)
+        {
             try
             {
-                if (bytes.Length != FrameSize || bytes[4] != ProtocolVersion)
-                {
-                    AbortEpoch(
-                        "invalid frame length/version " + bytes.Length + "/" +
-                        (bytes.Length > 4 ? bytes[4].ToString() : "missing"),
-                        true);
-                    return true;
-                }
-
-                byte kind = bytes[5];
-                byte point = bytes[6];
-                int sequence = ReadInt32(bytes, 7);
-                if (kind == KindAbort)
-                {
-                    AbortEpoch(
-                        "peer " + player + " aborted at point " + point + " sequence " + sequence,
-                        false);
-                    return true;
-                }
-                if (kind != KindReach || sequence < 0)
-                {
-                    AbortEpoch("unknown or invalid frame kind/sequence", true);
-                    return true;
-                }
-
-                long key = Key(point, sequence);
-                s_groups[key] = Get(key).Add(player);
-                return true;
+                var local = NetworkingManager.LocalNetPlayer;
+                if (local.Index < 1 || peer.Index == local.Index) return;
+                float now = Time.realtimeSinceStartup;
+                if (barrier.NextReply == null)
+                    barrier.NextReply = new float[NetPlayerGroup.MaxPlayerIndex + 1];
+                if (now < barrier.NextReply[peer.Index]) return;
+                barrier.NextReply[peer.Index] = now + RetrySeconds;
+                TrySend(peer, Frame(point, barrier.Sequence - 1, Reply));
             }
             catch (Exception e)
             {
-                AbortEpoch("receive failed: " + e.Message, true);
-                return true;
+                WarnOnce("Could not answer loading retry: " + e.Message);
             }
         }
 
-        internal static void ResetBaseline(string reason)
+        private static void WarnOnce(string reason)
         {
-            s_groups.Clear();
-            s_nextSeq.Clear();
-            s_activeSeq.Clear();
-            s_activeSince.Clear();
-            s_lastAnnounce.Clear();
-            s_aborted = false;
-            MultiplayerStabilityMain.LogNoThrow("[SeqLock] Baseline reset (" + reason + ").");
+            if (s_loggedFailure) return;
+            s_loggedFailure = true;
+            MultiplayerStabilityMain.LogNoThrow("[SeqLock][WARN] " + reason);
         }
 
         internal static bool TryGetProgress(
-            NetLockPointId pointId,
-            out bool result,
-            out int current,
-            out int target,
-            out bool me)
+            NetLockPointId pointId, out bool result, out int current, out int target, out bool me)
         {
-            result = false;
-            current = 0;
-            target = 0;
-            me = false;
-            if (!MultiplayerCompatibility.ProtocolsEnabled || s_aborted)
+            result = me = false;
+            current = target = 0;
+            if (!MultiplayerCompatibility.ProtocolsEnabled)
                 return false;
-
             try
             {
-                byte point = (byte)pointId;
-                if (!s_activeSeq.TryGetValue(point, out int sequence))
+                if (!Points.TryGetValue((byte)pointId, out var barrier) || !barrier.Active
+                    || !MultiplayerCompatibility.TryGetEpochParticipants(out var participants))
                     return false;
-
-                NetPlayerGroup group = Get(Key(point, sequence));
-                NetPlayerGroup ready = NetworkingManager.PlayersReadyMask;
-                current = group.Intersection(ready).Count();
-                target = Mathf.Max(1, ready.Count());
-                me = group.Contains(NetworkingManager.LocalNetPlayer);
+                var local = NetworkingManager.LocalNetPlayer;
+                me = barrier.Queued.Contains(participants.Del(local));
+                var reached = me ? barrier.Received.Add(local) : barrier.Received;
+                current = reached.Intersection(participants).Count();
+                target = Mathf.Max(1, participants.Count());
                 result = true;
                 return true;
             }
@@ -198,90 +276,8 @@ namespace MultiplayerStability
                 if (!s_loggedProgressFailure)
                 {
                     s_loggedProgressFailure = true;
-                    MultiplayerStabilityMain.LogNoThrow(
-                        "[SeqLock][WARN] progress query failed; vanilla progress remains: "
-                        + e.Message);
+                    MultiplayerStabilityMain.LogNoThrow("[SeqLock][WARN] Progress unavailable: " + e.Message);
                 }
-                return false;
-            }
-        }
-
-        private static NetPlayerGroup Get(long key)
-            => s_groups.TryGetValue(key, out NetPlayerGroup group)
-                ? group
-                : NetPlayerGroup.Empty;
-
-        private static void Complete(byte point, int sequence)
-        {
-            s_activeSeq.Remove(point);
-            s_activeSince.Remove(point);
-            s_lastAnnounce.Remove(point);
-            var stale = new List<long>();
-            foreach (KeyValuePair<long, NetPlayerGroup> pair in s_groups)
-            {
-                if ((byte)(pair.Key >> 32) == point && (int)(uint)pair.Key <= sequence)
-                    stale.Add(pair.Key);
-            }
-            for (int i = 0; i < stale.Count; i++)
-                s_groups.Remove(stale[i]);
-            MultiplayerStabilityMain.LogNoThrow(
-                "[SeqLock] Barrier #" + sequence + " (point " + point + ") complete.");
-        }
-
-        private static void AbortEpoch(string reason, bool broadcast)
-        {
-            if (s_aborted)
-                return;
-
-            byte point = 0;
-            int sequence = -1;
-            foreach (KeyValuePair<byte, int> pair in s_activeSeq)
-            {
-                point = pair.Key;
-                sequence = pair.Value;
-                break;
-            }
-
-            if (broadcast)
-            {
-                for (int i = 0; i < 3; i++)
-                    Announce(KindAbort, point, sequence);
-            }
-
-            s_aborted = true;
-            s_groups.Clear();
-            s_nextSeq.Clear();
-            s_activeSeq.Clear();
-            s_activeSince.Clear();
-            s_lastAnnounce.Clear();
-            MultiplayerStabilityMain.LogNoThrow(
-                "[SeqLock][WARN] Sequenced epoch aborted; returning to vanilla barriers: " + reason);
-        }
-
-        private static bool Announce(byte kind, byte point, int sequence)
-        {
-            try
-            {
-                var frame = new byte[FrameSize];
-                WriteUInt32(frame, 0, Magic);
-                frame[4] = ProtocolVersion;
-                frame[5] = kind;
-                frame[6] = point;
-                WriteInt32(frame, 7, sequence);
-                bool sent = PhotonManager.Instance != null
-                    && PhotonManager.Instance.SendMessageToOthers(8, frame, 0, frame.Length);
-                if (!sent)
-                {
-                    MultiplayerStabilityMain.LogNoThrow(
-                        "[SeqLock][WARN] send failed for kind=" + kind + " point=" + point
-                        + " sequence=" + sequence + "; caller may retry.");
-                }
-                return sent;
-            }
-            catch (Exception e)
-            {
-                MultiplayerStabilityMain.LogNoThrow(
-                    "[SeqLock][WARN] send exception; caller may retry: " + e.Message);
                 return false;
             }
         }
@@ -366,27 +362,5 @@ namespace MultiplayerStability
     internal static class LockNetManager_OnLeave_ResetSeq_Patch
     {
         private static void Postfix() => SequencedLocks.ResetBaseline("room leave");
-    }
-
-    [HarmonyPatch(typeof(SaveNetManager), nameof(SaveNetManager.UploadSave))]
-    internal static class SaveNetManager_UploadSave_ResetSeq_Patch
-    {
-        private static void Prefix()
-        {
-            SequencedLocks.ResetBaseline("save upload");
-            try { DesyncWatch.ResetTrace(); }
-            catch (Exception) { } // Diagnostic reset must not block a save.
-        }
-    }
-
-    [HarmonyPatch(typeof(SaveNetManager), nameof(SaveNetManager.DownloadSave))]
-    internal static class SaveNetManager_DownloadSave_ResetSeq_Patch
-    {
-        private static void Prefix()
-        {
-            SequencedLocks.ResetBaseline("save download");
-            try { DesyncWatch.ResetTrace(); }
-            catch (Exception) { } // Diagnostic reset must not block a save.
-        }
     }
 }

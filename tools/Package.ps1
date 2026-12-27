@@ -29,7 +29,7 @@ function Read-Entry($zip, $key) {
 }
 
 $files = [ordered]@{}
-# Put the independent checker first so it is available when an old main DLL is locked.
+# Prefer the checker first. Archive order cannot guarantee how an installer extracts files.
 foreach ($name in @('MultiplayerStability.InstallCheck','MultiplayerStability')) {
     $dll = Join-Path $dir "$name.dll"
     $asm = [Reflection.AssemblyName]::GetAssemblyName($dll)

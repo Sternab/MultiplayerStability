@@ -56,7 +56,8 @@ namespace MultiplayerStability
         }
 
         // The native refresh appends AdditionalLimbs on each pass. Keep the first
-        // occurrence and the original order of every other group. Never edit timers.
+        // occurrence across each of the boss's abilities, not just the pistol bursts.
+        // Preserve other groups and timers.
         [HarmonyPatch(typeof(EnableAttackWithPairedWeapon), "UpdateAbilityWeaponGroups")]
         internal static class WeaponGroups
         {

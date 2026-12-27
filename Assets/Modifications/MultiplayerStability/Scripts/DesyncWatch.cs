@@ -153,21 +153,44 @@ namespace MultiplayerStability
 
         // These independent roots localize a difference. They do not reconstruct
         // the game's aggregate hash. Never resolve or create a missing part.
-        private static void CaptureEntities(HashableState data, IncidentSnapshot snapshot)
+        private static void CaptureScene(SceneEntitiesState scene, string root, IncidentSnapshot snapshot)
         {
-            var entities = data.sceneEntitiesState?.AllEntityData;
-            if (entities == null)
-                return;
-            foreach (var entity in entities)
+            try
             {
-                if (entity == null)
-                    continue;
-                if (snapshot.Entities.Count >= 2048)
+                if (scene?.AllEntityData == null)
                 {
-                    snapshot.Truncated = true;
-                    break;
+                    snapshot.Errors.Add(root + ": unavailable");
+                    return;
                 }
-                string id = entity.GetType().Name + "#" + (entity.UniqueId ?? "?");
+                CaptureEntities(scene, root, snapshot);
+            }
+            catch (Exception ex)
+            {
+                snapshot.Errors.Add(root + ": " + ex.GetType().Name);
+            }
+        }
+
+        private static void CaptureEntities(SceneEntitiesState scene, string root, IncidentSnapshot snapshot)
+        {
+            // Reserve a separate budget for each root. Preserve native list order in the report.
+            const int entityLimit = 1024;
+            int componentLimit = snapshot.Components.Count + 2048;
+            var entities = scene.AllEntityData;
+            int count = Math.Min(entityLimit, entities.Count);
+            if (count < entities.Count)
+                snapshot.Truncated = true;
+            snapshot.Scenes.Add(root + "/scene = " + scene.SceneName);
+            snapshot.Scenes.Add(root + "/hasData = " + scene.HasEntityData);
+            snapshot.Scenes.Add(root + "/recorded = " + count + "/" + entities.Count);
+            for (int index = 0; index < count; index++)
+            {
+                var entity = entities[index];
+                if (entity == null)
+                {
+                    snapshot.Entities.Add(root + "/<null> = null");
+                    continue;
+                }
+                string id = root + "/" + entity.GetType().Name + "#" + (entity.UniqueId ?? "?");
                 AddHash(snapshot.Entities, id, entity);
                 if (snapshot.Stage != "serious")
                     continue;
@@ -175,13 +198,13 @@ namespace MultiplayerStability
                 {
                     foreach (var part in entity.Parts.GetAll<EntityPart>())
                     {
-                        if (snapshot.Components.Count >= 4096) { snapshot.Truncated = true; break; }
+                        if (snapshot.Components.Count >= componentLimit) { snapshot.Truncated = true; break; }
                         if (!(part is PartUnitUISettings))
                             AddHash(snapshot.Components, id + "/part/" + part.GetType().Name, part);
                     }
                     foreach (var fact in entity.Facts.List)
                     {
-                        if (snapshot.Components.Count >= 4096) { snapshot.Truncated = true; break; }
+                        if (snapshot.Components.Count >= componentLimit) { snapshot.Truncated = true; break; }
                         if (fact?.Blueprint != null && fact.Blueprint.IsGameState())
                             AddHash(snapshot.Components, id + "/fact/" + fact.Blueprint.name
                                 + "#" + fact.UniqueId, fact);
@@ -196,7 +219,7 @@ namespace MultiplayerStability
             }
         }
 
-        // Hash each class-valued child root that the generated Player.GetHash128 method includes. A paired
+        // Hash selected class-valued roots from Player.GetHash128. A paired
         // diff can therefore narrow a player-bucket fork to dialogue, etudes, inventory, weather, timers,
         // entity parts, or another major subsystem. Inline scalar and collection fields are deliberately
         // not decomposed here, and these standalone hashes do not concatenate into the aggregate Player
@@ -210,6 +233,8 @@ namespace MultiplayerStability
                     return;
 
                 var lines = snapshot.Player;
+                AddHash(lines, "Achievements", player.Achievements);
+                AddHash(lines, "ProcessionalMapState", player.ProcessionalMapState);
                 AddHash(lines, "AiCollectedDataStorage", player.AiCollectedDataStorage);
                 AddHash(lines, "AugmentationsWindowBlocked", player.AugmentationsWindowBlocked);
                 AddHash(lines, "CannotAccessContracts", player.CannotAccessContracts);
@@ -315,8 +340,8 @@ namespace MultiplayerStability
             }
             catch (Exception ex) { snapshot.Errors.Add("context: " + ex.GetType().Name); }
             CapturePlayer(data, snapshot);
-            try { CaptureEntities(data, snapshot); }
-            catch (Exception ex) { snapshot.Errors.Add("entities: " + ex.GetType().Name); }
+            CaptureScene(data.sceneEntitiesState, "crossScene", snapshot);
+            CaptureScene(data.areaPersistentState?.MainState, "areaMain", snapshot);
 
             var report = new IncidentReport
             {
@@ -447,11 +472,11 @@ namespace MultiplayerStability
             }
         }
 
-        // Postfix on HashCalculator.GetStateHashByNewMethod: remember (tick, ourHash) so a mismatch can be
-        // traced back to the sender tick and its tick%5 bucket. (The method's own parameter is ignored by
-        // the implementation -- SplitState reads CurrentNetworkTick itself -- so we do the same.)
+        // Record the local tick used by split hashing. A matching 32-bit hash
+        // suggests a bucket; it does not identify the sender's tick.
         internal static void RecordLocalHash(int hash)
         {
+            if (!MultiplayerStabilityMain.OnGameThread) return;
             try
             {
                 int slot = s_hashRingCount++ % HashRingSize;
@@ -506,9 +531,7 @@ namespace MultiplayerStability
             s_consecutiveMatchingChecks = 0;
         }
 
-        // Postfix on SyncNetManager.HandleActorsState -- vanilla's CheckHash calls it exactly and only when
-        // its own comparison found a mismatch, so no re-derived comparison logic can drift out of sync with
-        // the game's (v0.4.2's local re-compare never fired in the field; this seam cannot miss).
+        // Report observed mismatches after the native handler returns.
         internal static void OnMismatchReported()
         {
             try
@@ -615,7 +638,7 @@ namespace MultiplayerStability
         // for that call even though the peers remain forked. The v0.9.1 capture hit that exact cadence,
         // and the old edge check re-armed the dialog three times for one incident.
         //
-        // Recovery now requires 100 consecutive simulation checks where every synchronized player
+        // Re-arming (not proof of full recovery) requires 100 consecutive checks where every synchronized player
         // supplied a hash and vanilla did not call its sole mismatch handler. Missing/incomplete hash
         // samples break the streak rather than counting as agreement.
         private static void ReArmOnSustainedMatch()
@@ -695,6 +718,7 @@ namespace MultiplayerStability
 
         internal static void RecordEvent(string kind, string key, string value = "")
         {
+            if (!MultiplayerStabilityMain.OnGameThread) return;
             try
             {
                 if (NetworkingManager.IsMultiplayer)
@@ -731,8 +755,8 @@ namespace MultiplayerStability
             __state = false;
             try
             {
-                // Only a first-time attach (empty UniqueId) actually draws GlobalUuid; re-attach/load does not.
-                __state = NetworkingManager.IsMultiplayer
+                // An empty ID identifies a candidate creation. Preview RNG can be diverted.
+                __state = MultiplayerStabilityMain.OnGameThread && NetworkingManager.IsMultiplayer
                     && __instance != null
                     && string.IsNullOrEmpty(__instance.UniqueId);
             }
@@ -750,11 +774,7 @@ namespace MultiplayerStability
             {
                 var bp = __instance.Blueprint;
                 var owner = __instance.Owner;
-                // Owner identified by blueprint name, not just type: the capture-12 fork was Pascal's
-                // ally-auras buffing an extra "ally" that exists on ONE machine only (suspected level-up
-                // plan-unit ghost) -- naming the RECIPIENT is what identifies such ghosts. IsPreview units
-                // are additionally marked, since stream-safe preview copies also pass through here and
-                // otherwise masquerade as real creation forks in the diff.
+                // Distinguish preview owners from live entities with the same blueprint.
                 string who;
                 var ownerUnit = owner as AbstractUnitEntity;
                 if (ownerUnit != null)

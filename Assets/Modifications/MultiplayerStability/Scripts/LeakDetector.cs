@@ -1,36 +1,9 @@
-// Out-of-tick leak detector (v0.7.0). Reports a leaking call site on one machine before a paired
-// desync capture is available. It only collects during multiplayer.
-//
-// Several confirmed desyncs involved view code drawing a hashed RNG stream or minting a hashed
-// entity/fact id outside deterministic execution. This class has one testable invariant:
-//
-//     A serializable PFStatefulRandom draw should occur inside a deterministic simulation tick.
-//
-// Implementation:
-//   - Rand.Get() (Rand.cs:50) is the common entry point for hashed RNG draws and uuid allocation
-//     (Uuid.CreateGuid -> m_Random.Range -> Rand.Get).
-//   - PFStatefulRandom.Serializable (PFStatefulRandom.cs:311) identifies the hashed streams; each
-//     StatefulRandom exposes .Rand (the Rand instance Get() runs on) and .Name.
-//   - RealTimeController.IsSimulationTick (RealTimeController.cs:334) identifies simulation execution.
-//   - Rand.Get()'s built-in DisableStatefulRandomContext branch (Rand.cs:52) already diverts whitelisted
-//     view-time draws to the non-hashed fallback.
-//   - Count observed multiplayer draws, with a bounded caller sample. The fact
-//     hook independently records blueprint and owner, not a guessed attribution.
-//
-// A Harmony prefix samples a main-thread draw when the Rand belongs to a hashed stream, execution is
-// outside a simulation tick, and DisableStatefulRandomContext is not active. The stack identifies the
-// call site for review.
-//
-// This component is log-only and never changes a draw. Automatically diverting an out-of-tick draw to
-// the non-deterministic fallback would create a desync when the report is a false positive, such as
-// legitimate simulation work immediately outside the IsSimulationTick bracket. Reports are used to tune
-// the allow-list and identify call sites; they are not suppressed automatically.
-//
-// Limits: (a) Rand.Get() is small and a JIT-inlining candidate. Patching during initialization should
-// precede gameplay JIT. The old weather reproduction is no longer a valid activation test in 1.7,
-// which reroutes those draws natively; silence there does not prove this hook is installed.
-// (b) Off-main-thread draws are skipped because IsSimulationTick cannot be read safely there.
-// (c) Mechanics paths that read a view flag without calling Rand.Get are outside this detector's scope.
+// Record observed main-thread Rand.Get entries on serializable streams in co-op.
+// A sampled stack outside IsSimulationTick is a candidate, not proof a draw
+// completed or differed on another peer. Diverted contexts and worker threads
+// are skipped. Inlining and view reads without RNG are outside this detector.
+// Never redirect a candidate draw: legitimate work outside the tick can still
+// write synchronized state. See DesyncWatch for the separate fact trace.
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;

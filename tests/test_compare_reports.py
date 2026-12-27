@@ -63,6 +63,48 @@ class Comparisons(unittest.TestCase):
         del self.b["Serious"]
         self.assertIn("skipping escalation", self.result())
 
+    def test_split_tick_tail_and_adjacent_runs(self):
+        for report in (self.a, self.b):
+            report["First"]["Events"]["Rows"] = [trace("A", tick=100)]
+            later = capture(report["Actor"])["First"]
+            later.update(Stage="serious", Tick=142, Components=[])
+            report["Serious"] = later
+        self.a["Serious"]["Events"]["Rows"] = [trace("A", tick=100)]
+        self.assertIn("100 fact A : 2 / 1", self.result())
+        self.b["First"]["Events"]["Rows"][0]["Count"] = 2
+        self.assertNotIn("difference:", self.result())
+        self.b["Serious"]["Events"]["Rows"] = [trace("late", tick=100)]
+        self.assertIn("100 fact late : 0 / 1", self.result())
+        self.a["Serious"]["Events"]["From"] = 101
+        self.assertNotIn("100 fact", self.result())
+
+    def test_incomplete_end_tick(self):
+        self.a["First"]["Events"]["Rows"] = [trace("partial", tick=100)]
+        self.assertNotIn("100 fact", self.result())
+
+    def test_scene_sequence(self):
+        for report in (self.a, self.b):
+            report["First"].update(Scenes=["areaMain/recorded = 2/2"],
+                                   Entities=["areaMain/A = a", "areaMain/B = b"])
+        self.a["First"]["Entities"].reverse()
+        self.assertIn("entity sequence difference at index 0", self.result())
+        self.b["First"]["Scenes"] = ["areaMain/recorded = 2/3"]
+        self.assertIn("areaMain/recorded: 2/2 / 2/3", self.result())
+
+    def test_incomplete_legacy_never_borrows_later_section(self):
+        for stage in ("SERIOUS", "POTENTIAL"):
+            with tempfile.TemporaryDirectory() as tmp:
+                path = Path(tmp) / "log.txt"
+                path.write_text(f"""POTENTIAL DESYNC detected @tick 7 room=one players=2
+[DesyncWatch] rng streams advanced near tick 7:
+  t6: Weather:1
+{stage} DESYNC detected @tick 49 room=one players=2
+[DesyncWatch] GlobalUuid draw sites and fact attachments near tick 49:
+  t6: fact second_only
+""", encoding="utf-8")
+                with self.assertRaisesRegex(ValueError, "no complete"):
+                    load(path, 7)
+
     def test_legacy(self):
         log = """[DesyncWatch] ===== POTENTIAL DESYNC detected @tick 100 room=room players=2
 [DesyncWatch] rng streams advanced near tick 100:
