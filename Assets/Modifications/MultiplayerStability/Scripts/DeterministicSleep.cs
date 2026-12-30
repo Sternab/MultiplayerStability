@@ -127,7 +127,7 @@ namespace MultiplayerStability
             }
         }
 
-        // 1.7.2.2549 SleepingUnitsController.ShouldBeSleeping, with timer aging deferred.
+        // 1.7.2.2639 SleepingUnitsController.ShouldBeSleeping, with timer aging deferred.
         private static bool VanillaShouldSleep(AbstractUnitEntity unit)
         {
 #pragma warning disable 612
@@ -183,7 +183,7 @@ namespace MultiplayerStability
         }
 
         // "Could this unit enter combat?" This uses the engine's current public join predicate so the
-        // deterministic census covers the same candidate set on game build 1.7.2.2549, including its
+        // deterministic census covers the same candidate set on game build 1.7.2.2639, including its
         // remote-companion exclusion. Re-audit the predicate and its inputs after an engine update.
         private static bool IsCombatCapable(AbstractUnitEntity unit)
         {

@@ -7,8 +7,8 @@ namespace MultiplayerStability
 {
     internal static class EngineBuildGuard
     {
-        internal const string SupportedVersion = "1.7.2.2549";
-        internal const string SupportedModuleId = "fbec8826-6309-47cd-b032-e97bcf69ae4a";
+        internal const string SupportedVersion = "1.7.2.2639";
+        internal const string SupportedModuleId = "a50d09c8-baa5-4ad2-b8cd-03a8bf88362f";
 
         internal static bool IsSupported()
         {

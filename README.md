@@ -2,20 +2,18 @@
 
 Targeted co-op desync fixes and diagnostics for **Warhammer 40,000: Rogue Trader**.
 
-**[Download 1.3.0](https://github.com/Sternab/MultiplayerStability/releases/tag/v1.3.0) for Rogue Trader 1.7.2.2549.**
+**[Download 1.3.1](https://github.com/Sternab/MultiplayerStability/releases/tag/v1.3.1) for Rogue Trader 1.7.2.2639.**
 Close the game and update every player with the same ZIP. For older builds, use the table below.
 
 | Rogue Trader | Multiplayer Stability |
 |---|---|
+| 1.7.2.2639 | [1.3.1](https://github.com/Sternab/MultiplayerStability/releases/tag/v1.3.1) |
 | 1.7.2.2549 | [1.3.0](https://github.com/Sternab/MultiplayerStability/releases/tag/v1.3.0) |
 | 1.7.2.2442 | [1.1.3](https://github.com/Sternab/MultiplayerStability/releases/tag/v1.1.3) |
 | 1.7.1.5 | [1.1.2](https://github.com/Sternab/MultiplayerStability/releases/tag/v1.1.2) |
 | 1.7.1.1 or 1.7.1.2340 | [1.1.1](https://github.com/Sternab/MultiplayerStability/releases/tag/v1.1.1) |
 | 1.7.0.2260 | [1.1.0](https://github.com/Sternab/MultiplayerStability/releases/tag/v1.1.0) |
 | 1.6.1.514 | [1.0.0](https://github.com/Sternab/MultiplayerStability/releases/tag/v1.0.0) |
-
-**Testers:** Replace the private 1.3.0 build with the release ZIP on every machine.
-The version label is the same, but the private build lacks the loading-screen fix.
 
 ## What The Mod Changes
 
@@ -92,12 +90,12 @@ Do not mix mod versions in a co-op session.
 
 ## Multiplayer Check
 
-For 1.3.0, check that `Assemblies` contains both `MultiplayerStability.dll` and
+For 1.3.1, check that `Assemblies` contains both `MultiplayerStability.dll` and
 `MultiplayerStability.InstallCheck.dll`. At startup, search `GameLogFull.txt`
 (see [log location](#troubleshooting-and-reports)) for:
 
 ```text
-[MPStability] [Init] Multiplayer Stability 1.3.0; engine 1.7.2.2549; save transport is native.
+[MPStability] [Init] Multiplayer Stability 1.3.1; engine 1.7.2.2639; save transport is native.
 [MPStability] [Init] Required hooks ready (7 fog sites, 1 AI speed site).
 [MPStability] [Init] Patches applied (45 classes).
 ```
@@ -129,7 +127,7 @@ The first loading screen that uses the fix logs `[LoadingScreenRng]` once per ga
 - Dash delivery uses the charging flag and precomputed targets. It does not recheck live
   distance. The completion tick can still differ.
 - A repeated dialogue answer can match a later presentation of the same option. No change to
-  dialogue acceptance or dash delivery is included in 1.3.0.
+  dialogue acceptance or dash delivery is included in 1.3.1.
 - Weather combat-exit decisions and unequal momentum events remain diagnostic investigations.
   The engine now saves/hashes the Tactician remainder and fixes the invalid healing context.
 - Successful compilation, target checks, and startup testing do not establish multiplayer correctness.

@@ -3,6 +3,33 @@ using System.Collections.Generic;
 
 namespace MultiplayerStability
 {
+    // The first serious warning belongs to the game. After it has latched,
+    // only a fresh serious mismatch following a run of matches merits another.
+    internal sealed class RepeatDesyncNotice
+    {
+        private const int RequiredMatches = 100;
+        private int matches;
+
+        internal void Reset() => matches = 0;
+
+        internal bool Observe(bool wasDesync, bool mismatch, bool comparable, bool serious)
+        {
+            if (!wasDesync)
+            {
+                Reset();
+                return false;
+            }
+            if (matches < RequiredMatches)
+            {
+                matches = comparable && !mismatch ? matches + 1 : 0;
+                return false;
+            }
+            if (!mismatch || !serious) return false;
+            Reset();
+            return true;
+        }
+    }
+
     // Copied numbers and immutable strings only; no game object references.
     internal struct TraceRow
     {

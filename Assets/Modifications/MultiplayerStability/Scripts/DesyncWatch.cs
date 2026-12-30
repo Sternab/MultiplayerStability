@@ -7,8 +7,8 @@
 //      hash may match several local ticks, so this attribution never drives player-facing policy;
 //   3. traces which serializable RNG streams advanced each sim tick, so randomState desyncs identify the
 //      affected stream (e.g. Weather advancing per frame);
-//   4. re-arms the once-per-session latch only after 100 consecutive checks with comparable peer hashes
-//      and no vanilla mismatch callback, so later desyncs notify without repeating one unresolved fork;
+//   4. permits a later local warning after 100 comparable matches, without clearing the game's
+//      WasDesync flag, which also governs full scene reloads starting with 1.7.2.2639;
 //   5. marks transition-adjacent reports in the log. The vanilla UIDesyncHandler always remains active;
 //   6. labels Owlcat's opt-in remote desync metadata with the mod version and compatibility state;
 //   7. records observed main-thread RNG counts, sampled callers and semantic fact attachments;
@@ -61,12 +61,9 @@ namespace MultiplayerStability
         private static BaseDesyncDetectionStrategy s_strategy;
         private static BaseDesyncDetectionStrategy s_wiredStrategy;
         private static DateTime s_nextWireAttemptUtc;
-        private static bool s_hadDesync;
-        private static bool s_rearmReflectionErrorLogged;
-        private const int RecoveryMatchingChecks = 100;
+        private static readonly RepeatDesyncNotice RepeatNotice = new RepeatDesyncNotice();
         private static bool s_mismatchObservedThisCheck;
         private static bool s_comparableHashesThisCheck;
-        private static int s_consecutiveMatchingChecks;
         // Plain negative sentinel: MinValue sentinels overflowed the rate-limit subtraction TWICE (at int
         // width in 0.4.x and again at long width after a refactor), silencing every mismatch log.
         private static long s_lastMismatchLogTick = -1000000;
@@ -303,6 +300,8 @@ namespace MultiplayerStability
             {
                 try
                 {
+                    if (m_Kind == "serious")
+                        RepeatNotice.Reset();
                     bool transitionAdjacent = InTransitionWindow();
                     MultiplayerStabilityMain.LogNoThrow(
                         "[DesyncWatch] ===== " + m_Kind.ToUpper() + " DESYNC detected @tick "
@@ -363,6 +362,7 @@ namespace MultiplayerStability
 
         internal static void ResetTrace()
         {
+            RepeatNotice.Reset();
             s_hashRingCount = 0;
             Streams.Reset();
             Events.Reset();
@@ -378,11 +378,8 @@ namespace MultiplayerStability
         internal static void ResetRuntimeState(string reason)
         {
             ResetTrace();
-            s_hadDesync = false;
-            s_rearmReflectionErrorLogged = false;
             s_mismatchObservedThisCheck = false;
             s_comparableHashesThisCheck = false;
-            s_consecutiveMatchingChecks = 0;
             // The game can replace the strategy object across network sessions. Force the next simulation
             // tick to resolve the live object; InjectHandler is idempotent if the instance was retained.
             s_strategy = null;
@@ -511,10 +508,12 @@ namespace MultiplayerStability
         {
             try
             {
-                ReArmOnSustainedMatch();
+                CheckRepeatNotice();
             }
-            catch (Exception)
+            catch (Exception e)
             {
+                RepeatNotice.Reset();
+                MultiplayerStabilityMain.LogNoThrow("[DesyncWatch][WARN] Repeat warning failed: " + e.Message);
             }
             finally
             {
@@ -528,7 +527,6 @@ namespace MultiplayerStability
         internal static void OnMismatchObserved()
         {
             s_mismatchObservedThisCheck = true;
-            s_consecutiveMatchingChecks = 0;
         }
 
         // Report observed mismatches after the native handler returns.
@@ -637,83 +635,22 @@ namespace MultiplayerStability
         // fresh potential window when two mismatch reports are 42 ticks apart, making HasDesync false
         // for that call even though the peers remain forked. The v0.9.1 capture hit that exact cadence,
         // and the old edge check re-armed the dialog three times for one incident.
-        //
-        // Re-arming (not proof of full recovery) requires 100 consecutive checks where every synchronized player
-        // supplied a hash and vanilla did not call its sole mismatch handler. Missing/incomplete hash
-        // samples break the streak rather than counting as agreement.
-        private static void ReArmOnSustainedMatch()
+        private static void CheckRepeatNotice()
         {
             var strat = s_strategy;
-            if (strat == null)
+            if (strat == null || !RepeatNotice.Observe(strat.WasDesync, s_mismatchObservedThisCheck,
+                    s_comparableHashesThisCheck, s_mismatchObservedThisCheck && strat.HasDesync))
                 return;
 
-            if (s_mismatchObservedThisCheck)
+            // Only the game can clear its reload decision. For a later serious episode
+            // collect the usual local report and show the normal dialog, without
+            // replaying Owlcat's telemetry or changing either native window endpoint.
+            var handlers = new CompositeDesyncHandler(new List<IDesyncHandler>
             {
-                s_consecutiveMatchingChecks = 0;
-                if (strat.HasDesync || strat.WasDesync)
-                    s_hadDesync = true;
-                return;
-            }
-
-            if (strat.WasDesync)
-                s_hadDesync = true;
-
-            if (!s_hadDesync || !strat.WasDesync)
-            {
-                s_consecutiveMatchingChecks = 0;
-                return;
-            }
-
-            if (!s_comparableHashesThisCheck)
-            {
-                s_consecutiveMatchingChecks = 0;
-                return;
-            }
-
-            if (++s_consecutiveMatchingChecks < RecoveryMatchingChecks)
-                return;
-
-            var setter = AccessTools.PropertySetter(
-                typeof(BaseDesyncDetectionStrategy), "WasDesync");
-            var firstField = AccessTools.Field(strat.GetType(), "m_DesyncTickFirst");
-            var lastField = AccessTools.Field(strat.GetType(), "m_DesyncTickLast");
-            if (setter == null || firstField == null || lastField == null)
-            {
-                if (!s_rearmReflectionErrorLogged)
-                {
-                    s_rearmReflectionErrorLogged = true;
-                    MultiplayerStabilityMain.LogNoThrow(
-                        "[DesyncWatch][ERR] recovery latch members not found; later "
-                        + "desync notifications may remain latched.");
-                }
-                s_consecutiveMatchingChecks = 0;
-                return;
-            }
-
-            try
-            {
-                setter.Invoke(strat, new object[] { false });
-                firstField.SetValue(strat, -32768);
-                lastField.SetValue(strat, -32768);
-            }
-            catch (Exception e)
-            {
-                if (!s_rearmReflectionErrorLogged)
-                {
-                    s_rearmReflectionErrorLogged = true;
-                    MultiplayerStabilityMain.LogNoThrow(
-                        "[DesyncWatch][ERR] recovery latch reset failed; later desync "
-                        + "notifications may remain latched: " + e.Message);
-                }
-                s_consecutiveMatchingChecks = 0;
-                return;
-            }
-
-            s_hadDesync = false;
-            s_consecutiveMatchingChecks = 0;
-            MultiplayerStabilityMain.LogNoThrow(
-                "[DesyncWatch] Desync episode recovered (100 consecutive comparable "
-                + "hash checks matched); notifications re-armed.");
+                new LoggingDesyncHandler("serious"),
+                new UIDesyncHandler()
+            });
+            PhotonManager.Sync.HandleDesync(Game.Instance.RealTimeController.CurrentNetworkTick, handlers);
         }
 
         internal static void RecordEvent(string kind, string key, string value = "")

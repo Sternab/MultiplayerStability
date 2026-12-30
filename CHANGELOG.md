@@ -3,6 +3,13 @@
 This file records public milestones. Point releases that only corrected builds, diagnostics, or
 documentation are grouped with the behavior they support.
 
+## 1.3.1 (2026-12-30)
+
+- Updated for Rogue Trader 1.7.2.2639. Use 1.3.0 on game build 1.7.2.2549.
+- Preserved the game's new full scene reload after a desync. The mod now tracks
+  repeat warnings locally instead of clearing the game's desync flag after 100
+  matching checks. The game still decides when to reload scenes.
+
 ## 1.3.0 (2026-12-27)
 
 - Loading-screen tips and companion choices now use local UI randomness in compatible

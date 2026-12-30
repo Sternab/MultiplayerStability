@@ -11,4 +11,4 @@ $source = @(
 Add-Type -LiteralPath $source -ReferencedAssemblies $refs -CompilerOptions '/nowarn:1701,1702'
 $folder = Join-Path ([IO.Path]::GetTempPath()) ('mps-tests-' + [Guid]::NewGuid().ToString('N'))
 [MultiplayerStability.DiagnosticTests]::Run($folder)
-Write-Host "PASS: bounded history, independent snapshots, escalation, JSON, room tag, retention and reset."
+Write-Host "PASS: repeat desync notices, bounded history, independent snapshots, escalation, JSON, room tag, retention and reset."

@@ -14,7 +14,7 @@ $mod = [dnlib.DotNet.ModuleDefMD]::Load((Resolve-Path $ModDll).Path, $context)
 $watchPath = Join-Path (Split-Path (Resolve-Path $ModDll).Path) 'MultiplayerStability.InstallCheck.dll'
 $watch = [dnlib.DotNet.ModuleDefMD]::Load($watchPath, $context)
 foreach ($dll in @($mod, $watch)) {
-    if ($dll.Assembly.Version.ToString() -ne '1.3.0.0') { throw "Wrong version: $($dll.Assembly.FullName)" }
+    if ($dll.Assembly.Version.ToString() -ne '1.3.1.0') { throw "Wrong version: $($dll.Assembly.FullName)" }
     $entries = @($dll.GetTypes().Methods | Where-Object {
         $_.CustomAttributes.AttributeType.FullName -contains 'Kingmaker.Modding.OwlcatModificationEnterPointAttribute'
     })
@@ -23,7 +23,7 @@ foreach ($dll in @($mod, $watch)) {
 if ($watch.GetAssemblyRefs().Name -contains 'MultiplayerStability') { throw 'Checker depends on main DLL' }
 $types = @{}
 foreach ($module in $modules) { foreach ($type in $module.GetTypes()) { $types[$type.FullName] = $type } }
-if ($modules[0].Mvid.ToString() -ne 'fbec8826-6309-47cd-b032-e97bcf69ae4a') {
+if ($modules[0].Mvid.ToString() -ne 'a50d09c8-baa5-4ad2-b8cd-03a8bf88362f') {
     throw 'Unreviewed Code.dll. Review targets and the runtime build guard before changing this assertion.'
 }
 $guard = $mod.GetTypes() | Where-Object FullName -eq 'MultiplayerStability.EngineBuildGuard'
@@ -137,6 +137,30 @@ if ($close.Count -ne 1 -or $send.Count -ne 1 -or $close[0].Offset -ge $send[0].O
     $body[($body.IndexOf($send[0]) - 1)].OpCode.Name -ne 'ldc.i4.1') {
     throw 'Review changed LoadSave call or CloseRoom order before enabling save decisions.'
 }
+# 1.7.2.2639 uses WasDesync to force a full reload. Both peers must keep using
+# the sender's decision; our reporting code must not clear the native latch.
+$reload = @($body | Where-Object { $_.Operand.FullName -eq 'System.Boolean Kingmaker.Networking.SyncNetManager::get_WasDesync()' })
+$closeCall = 'System.Void Kingmaker.Networking.PhotonManager::CloseRoom(Kingmaker.Networking.PhotonActorNumber[],System.String[],System.Boolean)'
+$metaField = 'System.Boolean Kingmaker.Networking.SaveMetaData::forceReloadAllScenes'
+$meta = @($types.Values | Where-Object {
+    $_.FullName -like 'Kingmaker.Networking.SaveNetManager/*/<<UploadSave>g__SendSaveMeta*'
+})
+if ($reload.Count -ne 1 -or $reload[0].Offset -ge $close[0].Offset -or
+    $close[0].Operand.FullName -ne $closeCall -or $meta.Count -ne 1) {
+    throw 'Review native save upload and full-scene reload decision.'
+}
+$write = (Find-Method $meta[0].FullName 'MoveNext' @()).Body.Instructions
+$read = (Find-Method 'Kingmaker.Networking.SaveNetManager' 'OnSaveMetaReceived' $null).Body.Instructions
+$incoming = @($read | Where-Object { $_.Operand.FullName -eq $closeCall })
+if (!($write | Where-Object { $_.OpCode.Name -eq 'stfld' -and $_.Operand.FullName -eq $metaField }) -or
+    $incoming.Count -ne 1 -or $read[($read.IndexOf($incoming[0]) - 1)].Operand.FullName -ne $metaField) {
+    throw 'Review native scene reload flag in the save metadata.'
+}
+$watcher = $mod.Find('MultiplayerStability.DesyncWatch', $false)
+if (!$watcher -or ($watcher.Methods.Body.Instructions | Where-Object {
+    $_.Operand.Name -eq 'set_WasDesync' -or ($_.OpCode.Name -eq 'ldstr' -and
+        $_.Operand -in @('WasDesync','m_DesyncTickFirst','m_DesyncTickLast'))
+})) { throw 'Review DesyncWatch: it must leave native reload state intact.' }
 # The boss refresh uses this public callback locally. It must remain a direct
 # forwarder, not switch the active weapon set or send an equipment notification.
 $feature = 'Kingmaker.UnitLogic.FactLogic.EnableAttackWithPairedWeapon'
@@ -148,7 +172,6 @@ if (($ops.OpCode.Name -join ',') -ne 'ldarg.0,call,ret' -or
     throw 'Unexpected paired-weapon refresh callback. Review before using it from the AI hook.'
 }
 $null = Find-Method 'Kingmaker.Utility.StatefulRandom.Rand' 'Get' @()
-$null = Find-Method 'Kingmaker.Networking.BaseDesyncDetectionStrategy' 'set_WasDesync' @('System.Boolean')
 
 $refs = 0
 foreach ($reference in @($mod.GetMemberRefs()) + @($watch.GetMemberRefs())) {
@@ -164,8 +187,6 @@ foreach ($spec in @(
     @('Kingmaker.Networking.SyncNetManager','m_DesyncDetectionStrategy'),
     @('Kingmaker.Networking.SlidingWindowDesyncDetectionStrategy','m_PotentialDesyncHandler'),
     @('Kingmaker.Networking.SlidingWindowDesyncDetectionStrategy','m_SeriousDesyncHandler'),
-    @('Kingmaker.Networking.SlidingWindowDesyncDetectionStrategy','m_DesyncTickFirst'),
-    @('Kingmaker.Networking.SlidingWindowDesyncDetectionStrategy','m_DesyncTickLast'),
     @('Kingmaker.Networking.Desync.CompositeDesyncHandler','m_Collectors'),
     @('Kingmaker.GameCommands.DialogAnswerGameCommand','m_Tick'),
     @('Kingmaker.GameCommands.DialogAnswerGameCommand','m_Answer'),
@@ -173,7 +194,7 @@ foreach ($spec in @(
 )) {
     if (!($types[$spec[0]].Fields | Where-Object { [string]$_.Name -eq $spec[1] })) { throw "Missing reflected field: $spec" }
 }
-Write-Output "PASS: $classes patch classes, $targets target bindings, 8 transpiler patterns, $refs engine member references; manual RNG hook and diagnostic fields resolved. No engine code executed."
+Write-Output "PASS: $classes patch classes, $targets target bindings, 8 transpiler patterns, $refs engine member references; native reload decision, manual RNG hook and diagnostic fields checked. No engine code executed."
 $watch.Dispose()
 $mod.Dispose()
 foreach ($module in $modules) { $module.Dispose() }

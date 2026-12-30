@@ -1,4 +1,4 @@
-// TurnBasedPathfindingService.FindPathChargeTB_Blocking (1.7.2.2549) checks full,
+// TurnBasedPathfindingService.FindPathChargeTB_Blocking (1.7.2.2639) checks full,
 // then partial paths before recomputing. The partial lookup can cut a cached path
 // at the desired node without checking target identity. MoveAlongPath uses the
 // last node as the caster position. Preview and simulation queues are separate;

@@ -8,8 +8,8 @@ if (!$Output) { $Output = Join-Path $PSScriptRoot 'artifacts' }
 $managed = Join-Path $GameRoot 'WH40KRT_Data\Managed'
 $compiler = Join-Path $UnityEditor 'Editor\Data\DotNetSdkRoslyn\csc.dll'
 $code = Join-Path $managed 'Code.dll'
-if ((Get-FileHash -LiteralPath $code -Algorithm SHA256).Hash -ne 'F6F308554EB5001E16602CF327D95021C007636CA775AA0B5A78F6EA6FB09CFC') {
-    throw 'This source targets the reviewed 1.7.2.2549 Code.dll. Review a different build before compiling.'
+if ((Get-FileHash -LiteralPath $code -Algorithm SHA256).Hash -ne '9C1D98B892D8CDEF1643796E3123CAF37DE81BF0CA1D96CC1276E713B37655E3') {
+    throw 'This source targets the reviewed 1.7.2.2639 Code.dll. Review a different build before compiling.'
 }
 if (!(Test-Path -LiteralPath $compiler)) { throw "Compiler not found: $compiler" }
 $null = New-Item -ItemType Directory -Path $Output -Force

@@ -12,8 +12,41 @@ namespace MultiplayerStability
             if (!condition) throw new Exception(message);
         }
 
+        private static void CheckRepeatNotice()
+        {
+            var notice = new RepeatDesyncNotice();
+            void Matches(int count)
+            {
+                for (int i = 0; i < count; i++)
+                    Check(!notice.Observe(true, false, true, false), "matches alone raised a notice");
+            }
+
+            Check(!notice.Observe(true, true, true, true), "duplicate of the game's first warning");
+            Matches(99);
+            Check(!notice.Observe(true, false, false, false), "missing peer data");
+            Matches(99);
+            Check(!notice.Observe(true, true, true, true), "incomplete streak");
+            Matches(41);
+            Check(!notice.Observe(true, true, true, false), "new potential in the same incident");
+            Matches(60);
+            Check(!notice.Observe(true, true, true, true), "interrupted streak");
+
+            Matches(100);
+            Check(!notice.Observe(true, true, true, false), "warned on potential");
+            Check(!notice.Observe(true, false, true, true), "no actual mismatch");
+            Check(notice.Observe(true, true, true, true), "missing later serious warning");
+            Check(!notice.Observe(true, true, true, true), "duplicate repeat warning");
+            Matches(100);
+            Check(!notice.Observe(false, false, true, false), "native reset");
+            Check(!notice.Observe(true, true, true, true), "stale notice after native reset");
+            Matches(100);
+            notice.Reset();
+            Check(!notice.Observe(true, true, true, true), "stale notice after transfer");
+        }
+
         public static void Run(string directory)
         {
+            CheckRepeatNotice();
             var h = new IncidentHistory(600);
             for (int i = 0; i < 820; i++) h.Record(i, "rng", "RuleSystem", i.ToString());
             var wrap = h.Capture(0, false);
@@ -41,7 +74,7 @@ namespace MultiplayerStability
             string path = Path.Combine(directory, name);
             var report = new IncidentReport
             {
-                Version = "1.3.0", Module = "test", Room = IncidentReport.RoomTag("test-room"),
+                Version = "1.3.1", Module = "test", Room = IncidentReport.RoomTag("test-room"),
                 Engine = "test", Actor = 1, Players = 2,
                 First = new IncidentSnapshot
                 {

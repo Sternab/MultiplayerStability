@@ -2,7 +2,7 @@
 
 ## Status
 
-1.3.0 targets Rogue Trader **1.7.2.2549**. The 18 active
+1.3.1 targets Rogue Trader **1.7.2.2639**. The 18 active
 components span 23 C# files including startup, installation and reporting code. Component
 IDs below remain stable for comparison with 1.0.0.
 
@@ -66,7 +66,7 @@ UI and diagnostic hooks are not part of this decision. This observes our install
 the effective IL after later mods run. A failed installation does not imply rollback.
 
 A healthy peer advertises its module ID; an incomplete one advertises an empty ID.
-Lobby agreement alone does not enable fixes. In 1.7.2.2549, SaveNetManager.UploadSave
+Lobby agreement alone does not enable fixes. In 1.7.2.2639, SaveNetManager.UploadSave
 calls PhotonManager.CloseRoom before SendMessageToOthers(byte) with LoadSave (1).
 The hook on that overload sends each peer a decision immediately before this message.
 A false send result takes the game's normal send-failure path. The receiver uses the
@@ -74,6 +74,13 @@ actual sender at DownloadSave. Disabled decisions retain the v1 format. Enabled 
 include a fresh 16-byte ID used only by the loading protocol, never by simulation RNG.
 A new decision replaces the pending one for that actor. Native LoadSave has no matching
 ID; this relies on ordered delivery from one sender, not an atomic network transaction.
+
+Starting in 1.7.2.2639, the sender requests a full scene reload for new players or
+when SyncNetManager.WasDesync is set. SaveMetaData carries that decision to the other
+players. DesyncWatch no longer clears WasDesync or rewrites the detection window.
+After 100 consecutive comparable matches, a later mismatch that meets the native
+serious threshold can produce another local report and dialog without repeating
+the remote upload. The game owns the first warning and resets its own state.
 
 For each lock point and ordinal, peers track incoming reaches and successful outgoing
 enqueues independently. A queued message is not a delivery acknowledgement. Direct sends
@@ -237,6 +244,20 @@ achievement or Proving Ground interaction. No proprietary blueprint exports are 
 
 ## Validation
 
+### 1.3.1 compatibility review
+
+Reviewed the public Windows build 27786841, depot 2186681 manifest 3554785129145810103.
+Compared with 1.7.2.2549, 28 of 10,619 C# files in the Code.dll export changed after
+ignoring token and address comments. The new CloseRoom parameter does not change
+the LoadSave send hook. The compatibility check verifies the sender's WasDesync
+read, the metadata write and the receiver's call to CloseRoom. The loading-screen
+getter and sleep predicate are unchanged. The experience event now filters the
+unit before UpdateData, but UpdateData still needs the disposed-unit guard.
+
+Test a late join and a reload after a serious desync in co-op. Compare the
+PhotonManager.CloseRoom forceReloadAllScenes log on the sender and receiver.
+An isolated startup cannot verify the paired reload.
+
 ### 1.3.0 validation
 
 The two independent transfer reset hooks were removed and the loading screen getter
@@ -355,10 +376,10 @@ path, so that comparison is not a byte-reproducibility guarantee across output l
 
 ## Build And Publication
 
-The runtime guard checks Code.dll module ID `fbec8826-6309-47cd-b032-e97bcf69ae4a`.
+The runtime guard checks Code.dll module ID `a50d09c8-baa5-4ad2-b8cd-03a8bf88362f`.
 The build script additionally checks SHA-256
-`F6F308554EB5001E16602CF327D95021C007636CA775AA0B5A78F6EA6FB09CFC`.
+`9C1D98B892D8CDEF1643796E3123CAF37DE81BF0CA1D96CC1276E713B37655E3`.
 
-These identify the reviewed 1.7.2.2549 module, not every future 1.7 update. Compare new assemblies and
+These identify the reviewed 1.7.2.2639 module, not every future 1.7 update. Compare new assemblies and
 rerun tests before changing the guard. No script in this repository pushes, tags, uploads, or creates
 a release.

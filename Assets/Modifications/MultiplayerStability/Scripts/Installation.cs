@@ -3,8 +3,8 @@ using System.Reflection;
 using Kingmaker.Modding;
 using UnityEngine;
 
-[assembly: AssemblyVersion("1.3.0.0")]
-[assembly: AssemblyFileVersion("1.3.0.0")]
+[assembly: AssemblyVersion("1.3.1.0")]
+[assembly: AssemblyFileVersion("1.3.1.0")]
 
 #if INSTALL_WATCH
 namespace MultiplayerStability.Watch
